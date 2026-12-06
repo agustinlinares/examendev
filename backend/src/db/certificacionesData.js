@@ -1,6 +1,64 @@
 // Temas oficiales (Microsoft Learn Study Guides) y preguntas de simulacro
 // para las certificaciones iniciales: AZ-900, SC-900, DP-900, MS-900 y AI-900.
 
+export const CERTIFICACIONES_INICIALES = [
+  {
+    id: 'az-900',
+    codigo_examen: 'AZ-900',
+    nombre: 'Microsoft Certified: Azure Fundamentals',
+    proveedor: 'Microsoft',
+    nivel: 'Fundamentals',
+    tiempo_minutos: 45,
+    nota_aprobado: 700,
+    descripcion: 'Conceptos de la nube, arquitectura y servicios de Azure, administración y gobernanza.',
+    activo: true,
+  },
+  {
+    id: 'sc-900',
+    codigo_examen: 'SC-900',
+    nombre: 'Microsoft Certified: Security, Compliance, and Identity Fundamentals',
+    proveedor: 'Microsoft',
+    nivel: 'Fundamentals',
+    tiempo_minutos: 45,
+    nota_aprobado: 700,
+    descripcion: 'Conceptos de seguridad, Microsoft Entra ID, soluciones de seguridad y cumplimiento.',
+    activo: true,
+  },
+  {
+    id: 'dp-900',
+    codigo_examen: 'DP-900',
+    nombre: 'Microsoft Certified: Azure Data Fundamentals',
+    proveedor: 'Microsoft',
+    nivel: 'Fundamentals',
+    tiempo_minutos: 45,
+    nota_aprobado: 700,
+    descripcion: 'Datos relacionales y no relacionales, cargas de trabajo transaccionales y analíticas en Azure.',
+    activo: true,
+  },
+  {
+    id: 'ms-900',
+    codigo_examen: 'MS-900',
+    nombre: 'Microsoft 365 Certified: Fundamentals',
+    proveedor: 'Microsoft',
+    nivel: 'Fundamentals',
+    tiempo_minutos: 45,
+    nota_aprobado: 700,
+    descripcion: 'Aplicaciones en la nube de Microsoft 365, seguridad, cumplimiento, precios y soporte.',
+    activo: true,
+  },
+  {
+    id: 'ai-900',
+    codigo_examen: 'AI-900',
+    nombre: 'Microsoft Certified: Azure AI Fundamentals',
+    proveedor: 'Microsoft',
+    nivel: 'Fundamentals',
+    tiempo_minutos: 45,
+    nota_aprobado: 700,
+    descripcion: 'Cargas de trabajo de IA, Machine Learning, visión artificial y lenguaje natural en Azure.',
+    activo: true,
+  },
+];
+
 export const CERTIFICACIONES_CONTENIDO = [
   {
     certificacionId: 'az-900',

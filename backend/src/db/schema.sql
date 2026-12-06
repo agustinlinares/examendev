@@ -60,6 +60,8 @@ CREATE TABLE IF NOT EXISTS temas (
 );
 
 ALTER TABLE temas ALTER COLUMN nombre TYPE VARCHAR(255);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_temas_modulo_orden ON temas (modulo_id, orden) WHERE modulo_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_temas_cert_orden ON temas (certificacion_id, orden) WHERE certificacion_id IS NOT NULL;
 
 -- 6. TABLA DE PREGUNTAS
 CREATE TABLE IF NOT EXISTS preguntas (
