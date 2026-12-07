@@ -114,11 +114,13 @@ export async function getTemas(req, res) {
   }
 }
 
-// GET /preguntas -> Devuelve preguntas aleatorias con sus opciones
-// SEGURIDAD (PDF): JAMÁS envía el campo 'es_correcta' al navegador.
+// GET /preguntas -> Devuelve preguntas activas de un módulo o certificación con tema y opciones.
+// En modo 'trivia' NUNCA envía 'es_correcta', 'correcta' ni 'explicacion' (las corrige el servidor en POST /puntuaciones).
 export async function getPreguntas(req, res) {
   try {
-    const { modulo_id, certificacion_id, tema_id, modo, cantidad } = req.queryValidado;
+    const { modulo_id, certificacion_id, tema_id, tema, modo, cantidad } = req.queryValidado;
+    const esTrivia = modo === 'trivia';
+    const limite = cantidad ?? (esTrivia ? 20 : 100);
     const params = [];
     const condiciones = ['p.activa = TRUE'];
 
@@ -134,6 +136,10 @@ export async function getPreguntas(req, res) {
       params.push(tema_id);
       condiciones.push(`p.tema_id = $${params.length}`);
     }
+    if (tema !== undefined) {
+      params.push(tema + 1);
+      condiciones.push(`t.orden = $${params.length}`);
+    }
 
     // Si es modo 'repaso' y el usuario está autenticado, filtrar solo sus preguntas falladas no dominadas
     if (modo === 'repaso' && req.usuario?.id) {
@@ -147,7 +153,51 @@ export async function getPreguntas(req, res) {
       )`);
     }
 
-    params.push(cantidad);
+    params.push(limite);
+
+    const opcionesSql = esTrivia
+      ? `(
+          SELECT COALESCE(
+            JSON_AGG(
+              JSON_BUILD_OBJECT('id', o.id, 'texto', o.texto)
+              ORDER BY RANDOM()
+            ),
+            '[]'::json
+          )
+          FROM opciones o
+          WHERE o.pregunta_id = p.id
+        ) AS opciones`
+      : `(
+          SELECT COALESCE(
+            JSON_AGG(
+              JSON_BUILD_OBJECT('id', o.id, 'texto', o.texto, 'es_correcta', o.es_correcta)
+              ORDER BY o.id ASC
+            ),
+            '[]'::json
+          )
+          FROM opciones o
+          WHERE o.pregunta_id = p.id
+        ) AS opciones`;
+
+    const camposCorreccion = esTrivia
+      ? ''
+      : `,
+        p.explicacion,
+        (
+          SELECT COALESCE(
+            (
+              SELECT idx - 1
+              FROM (
+                SELECT o2.es_correcta, ROW_NUMBER() OVER (ORDER BY o2.id ASC)::int AS idx
+                FROM opciones o2
+                WHERE o2.pregunta_id = p.id
+              ) sub
+              WHERE sub.es_correcta = TRUE
+              LIMIT 1
+            ),
+            0
+          )
+        )::int AS correcta`;
 
     const sql = `
       SELECT
@@ -155,18 +205,13 @@ export async function getPreguntas(req, res) {
         p.modulo_id,
         p.certificacion_id,
         p.tema_id,
+        (t.orden - 1)::int AS tema,
+        t.orden AS tema_orden,
         t.nombre AS tema_nombre,
         p.enunciado,
         p.codigo,
         p.dificultad,
-        (
-          SELECT JSON_AGG(
-            JSON_BUILD_OBJECT('id', o.id, 'texto', o.texto)
-            ORDER BY RANDOM()
-          )
-          FROM opciones o
-          WHERE o.pregunta_id = p.id
-        ) AS opciones
+        ${opcionesSql}${camposCorreccion}
       FROM preguntas p
       JOIN temas t ON t.id = p.tema_id
       WHERE ${condiciones.join(' AND ')}
