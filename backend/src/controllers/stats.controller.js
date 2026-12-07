@@ -4,11 +4,7 @@ import { query } from '../db/pool.js';
 // Devuelve el porcentaje de aciertos y el nivel ('fuerte', 'medio', 'debil') por tema del usuario
 export async function getStatsTemas(req, res) {
   try {
-    let usuarioId = req.usuario?.id;
-    if (!usuarioId) {
-      const u = await query('SELECT id FROM usuarios ORDER BY id ASC LIMIT 1');
-      usuarioId = u.rows[0]?.id ?? 0;
-    }
+    const usuarioId = req.usuario.id;
     const { modulo_id, certificacion_id } = req.queryValidado;
     const params = [usuarioId];
     const condiciones = [];

@@ -10,7 +10,7 @@ import {
   reiniciarProgresoUsuario,
   guardarPuntuacionTrivia,
 } from '../controllers/partidas.controller.js';
-import { tokenOpcional, verificarToken } from '../middlewares/auth.middleware.js';
+import { verificarToken } from '../middlewares/auth.middleware.js';
 import { validarBody } from '../middlewares/validate.middleware.js';
 import {
   crearPartidaSchema,
@@ -25,27 +25,27 @@ const router = Router();
 router.post('/puntuaciones', verificarToken, validarBody(puntuacionTriviaSchema), guardarPuntuacionTrivia);
 
 // GET /progreso -> Carga el historial de intentos y fallos desde PostgreSQL
-router.get('/progreso', tokenOpcional, getProgresoUsuario);
+router.get('/progreso', verificarToken, getProgresoUsuario);
 
 // POST /progreso/intento -> Guarda un intento de test completo en PostgreSQL
-router.post('/progreso/intento', tokenOpcional, guardarIntentoCompleto);
+router.post('/progreso/intento', verificarToken, guardarIntentoCompleto);
 
 // DELETE /progreso -> Reinicia el progreso del usuario en PostgreSQL
-router.delete('/progreso', tokenOpcional, reiniciarProgresoUsuario);
+router.delete('/progreso', verificarToken, reiniciarProgresoUsuario);
 
 // POST /partidas -> Inicia una nueva partida (practica, simulacro, repaso o trivia)
-router.post('/partidas', tokenOpcional, validarBody(crearPartidaSchema), crearPartida);
+router.post('/partidas', verificarToken, validarBody(crearPartidaSchema), crearPartida);
 
 // PATCH /partidas/:id/finalizar -> Finaliza la partida y guarda el tiempo
-router.patch('/partidas/:id/finalizar', tokenOpcional, validarBody(finalizarPartidaSchema), finalizarPartida);
+router.patch('/partidas/:id/finalizar', verificarToken, validarBody(finalizarPartidaSchema), finalizarPartida);
 
 // POST /respuestas -> Envía una respuesta; el servidor valida y devuelve puntos (Contrato PDF pág. 3)
-router.post('/respuestas', tokenOpcional, validarBody(enviarRespuestaSchema), enviarRespuesta);
+router.post('/respuestas', verificarToken, validarBody(enviarRespuestaSchema), enviarRespuesta);
 
 // GET /respuestas/fallos -> Lista de preguntas falladas pendientes para el modo repaso
-router.get('/respuestas/fallos', tokenOpcional, getFallosPendientes);
+router.get('/respuestas/fallos', verificarToken, getFallosPendientes);
 
 // PATCH /respuestas/dominar/:preguntaId -> Botón "Ya la domino"
-router.patch('/respuestas/dominar/:preguntaId', tokenOpcional, marcarDominada);
+router.patch('/respuestas/dominar/:preguntaId', verificarToken, marcarDominada);
 
 export default router;

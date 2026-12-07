@@ -43,20 +43,12 @@ async function actualizarFilaRanking(client, { usuarioId, moduloId, certificacio
   }
 }
 
-// Obtiene el usuario autenticado por JWT o, si aún no hay pantalla de login activa en el frontend,
-// usa/crea un usuario por defecto ('alumno') para que todo se guarde ya en PostgreSQL.
-async function obtenerUsuarioActivoId(client, reqUsuario) {
-  if (reqUsuario?.id) return reqUsuario.id;
-
-  const res = await client.query(`SELECT id FROM usuarios ORDER BY id ASC LIMIT 1`);
-  if (res.rowCount > 0) return res.rows[0].id;
-
-  const creado = await client.query(
-    `INSERT INTO usuarios (nick, email, password_hash, ciclo_actual_id)
-     VALUES ('alumno_demo', 'alumno@examendev.local', 'demo_hash', 'dam')
-     RETURNING id`
-  );
-  return creado.rows[0].id;
+// Obtiene el id del usuario autenticado por JWT (sin fallback a otros usuarios)
+async function obtenerUsuarioActivoId(_client, reqUsuario) {
+  if (!reqUsuario?.id) {
+    throw new Error('Usuario no autenticado');
+  }
+  return reqUsuario.id;
 }
 
 // POST /partidas -> Crea una nueva partida (práctica, simulacro, repaso o trivia)
