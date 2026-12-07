@@ -4,6 +4,37 @@ import { pool, query } from '../db/pool.js';
 const PUNTOS_POR_ACIERTO = 5;   // +5 puntos por respuesta correcta (150 máx en 30 preguntas)
 const DESCUENTO_POR_FALLO = -2; // -2 puntos por fallo para que responder al azar no compense
 
+// Reglas oficiales de puntuación de Trivia (idénticas al frontend: 100 + rapidez × racha)
+const TRIVIA = {
+  segundosPorPregunta: 20,
+  base: 100,
+  bonusMaxRapidez: 50,
+  multiplicadores: [
+    { desde: 5, valor: 2 },
+    { desde: 3, valor: 1.5 },
+  ],
+};
+
+function multiplicadorDeRachaTrivia(racha) {
+  return TRIVIA.multiplicadores.find((m) => racha >= m.desde)?.valor ?? 1;
+}
+
+function calcularPuntosTrivia({ acierto, segundosRestantes, racha, dificultad }) {
+  const factorDificultad = dificultad === 'dificil' ? 2 : 1;
+  if (!acierto) return { base: 0, rapidez: 0, multiplicador: 1, factorDificultad, total: 0 };
+  const proporcion = Math.max(0, Math.min(1, segundosRestantes / TRIVIA.segundosPorPregunta));
+  const base = TRIVIA.base * factorDificultad;
+  const rapidez = Math.round(TRIVIA.bonusMaxRapidez * proporcion * factorDificultad);
+  const multiplicador = multiplicadorDeRachaTrivia(racha);
+  return {
+    base,
+    rapidez,
+    multiplicador,
+    factorDificultad,
+    total: Math.round((base + rapidez) * multiplicador),
+  };
+}
+
 function obtenerTemporadaSemanal() {
   const ahora = new Date();
   const inicioAno = new Date(ahora.getFullYear(), 0, 1);
@@ -579,15 +610,115 @@ export async function reiniciarProgresoUsuario(req, res) {
   }
 }
 
-// POST /puntuaciones -> Guarda una partida de Trivia, sus respuestas por pregunta y actualiza puntos/ranking en PostgreSQL
+// POST /puntuaciones -> Corrige las respuestas de Trivia en el servidor, calcula puntos/aciertos/racha
+// con la fórmula oficial y guarda la partida y el ranking en PostgreSQL.
 export async function guardarPuntuacionTrivia(req, res) {
   const client = await pool.connect();
   try {
     const usuarioId = req.usuario.id;
-    const { moduloId, puntos, aciertos, total, rachaMax, segundos } = req.body;
-    const preguntas = Array.isArray(req.body.preguntas) ? req.body.preguntas : [];
-    const respuestas = Array.isArray(req.body.respuestas) ? req.body.respuestas : [];
-    const fallos = Math.max(0, total - aciertos);
+    const { moduloId, respuestas } = req.body;
+    const preguntaIds = respuestas.map((r) => r.pregunta_id);
+
+    // 1. Cargar las preguntas y sus opciones reales desde PostgreSQL (sin confiar en el cliente)
+    const resPreguntas = await client.query(
+      `SELECT id, modulo_id, certificacion_id, dificultad, explicacion
+       FROM preguntas
+       WHERE id = ANY($1::varchar[])
+         AND activa = TRUE
+         AND (modulo_id = $2 OR certificacion_id = $2)`,
+      [preguntaIds, moduloId]
+    );
+
+    const mapaPreguntas = new Map(resPreguntas.rows.map((p) => [p.id, p]));
+    const faltantes = preguntaIds.filter((id) => !mapaPreguntas.has(id));
+    if (faltantes.length > 0) {
+      return res.status(400).json({
+        mensaje: 'Algunas preguntas no existen, no están activas o no pertenecen al módulo indicado.',
+        error: `Preguntas inválidas: ${faltantes.join(', ')}`,
+      });
+    }
+
+    const resOpciones = await client.query(
+      `SELECT id, pregunta_id, texto, es_correcta
+       FROM opciones
+       WHERE pregunta_id = ANY($1::varchar[])
+       ORDER BY id ASC`,
+      [preguntaIds]
+    );
+
+    const opcionesPorPregunta = new Map();
+    for (const op of resOpciones.rows) {
+      if (!opcionesPorPregunta.has(op.pregunta_id)) {
+        opcionesPorPregunta.set(op.pregunta_id, []);
+      }
+      opcionesPorPregunta.get(op.pregunta_id).push(op);
+    }
+
+    // 2. Corregir cada respuesta y calcular puntos, aciertos, fallos y racha en el servidor
+    let puntos = 0;
+    let aciertos = 0;
+    let fallos = 0;
+    let rachaActual = 0;
+    let rachaMax = 0;
+    let segundosAcumulados = 0;
+    const detalle = [];
+
+    for (const item of respuestas) {
+      const pregunta = mapaPreguntas.get(item.pregunta_id);
+      const opciones = opcionesPorPregunta.get(item.pregunta_id) ?? [];
+      const opcionCorrecta = opciones.find((o) => o.es_correcta) ?? null;
+
+      let opcionElegida = null;
+      if (item.opcion_id !== null && item.opcion_id !== undefined) {
+        opcionElegida = opciones.find((o) => Number(o.id) === Number(item.opcion_id)) ?? null;
+      } else if (item.opcion_texto !== null && item.opcion_texto !== undefined) {
+        opcionElegida = opciones.find((o) => o.texto === item.opcion_texto) ?? null;
+      } else if (item.opcion_indice !== null && item.opcion_indice !== undefined) {
+        opcionElegida = opciones[item.opcion_indice] ?? null;
+      }
+
+      const esCorrecta = Boolean(opcionElegida?.es_correcta);
+      const tiempoUsado = Math.max(
+        0,
+        Math.min(
+          TRIVIA.segundosPorPregunta,
+          item.tiempo_segundos !== undefined ? Number(item.tiempo_segundos) : TRIVIA.segundosPorPregunta
+        )
+      );
+      const segundosRestantes = Math.max(0, TRIVIA.segundosPorPregunta - tiempoUsado);
+      segundosAcumulados += tiempoUsado;
+
+      if (esCorrecta) {
+        aciertos++;
+        rachaActual++;
+        if (rachaActual > rachaMax) rachaMax = rachaActual;
+      } else {
+        fallos++;
+        rachaActual = 0;
+      }
+
+      const calculo = calcularPuntosTrivia({
+        acierto: esCorrecta,
+        segundosRestantes,
+        racha: rachaActual,
+        dificultad: pregunta.dificultad,
+      });
+      puntos += calculo.total;
+
+      detalle.push({
+        pregunta_id: pregunta.id,
+        opcion_id: opcionElegida?.id ?? null,
+        es_correcta: esCorrecta,
+        opcion_correcta_id: opcionCorrecta?.id ?? null,
+        opcion_correcta_texto: opcionCorrecta?.texto ?? null,
+        explicacion: pregunta.explicacion ?? null,
+        tiempo_segundos: Math.round(tiempoUsado * 10) / 10,
+        racha: rachaActual,
+        ...calculo,
+      });
+    }
+
+    const segundos = Math.round(segundosAcumulados);
 
     await client.query('BEGIN');
 
@@ -595,34 +726,15 @@ export async function guardarPuntuacionTrivia(req, res) {
       `INSERT INTO partidas (usuario_id, modulo_id, modo, aciertos, fallos, puntos_obtenidos, racha_max, tiempo_segundos, finalizada)
        VALUES ($1, $2, 'trivia', $3, $4, $5, $6, $7, TRUE)
        RETURNING id, modulo_id, puntos_obtenidos, aciertos, fallos, racha_max, tiempo_segundos, fecha`,
-      [usuarioId, moduloId, aciertos, fallos, puntos, rachaMax ?? 0, segundos ?? 0]
+      [usuarioId, moduloId, aciertos, fallos, puntos, rachaMax, segundos]
     );
     const partidaId = resPartida.rows[0].id;
 
-    // Si vienen las preguntas y respuestas de la trivia, guardar cada respuesta en la tabla respuestas para las estadísticas por tema y radar
-    for (let i = 0; i < preguntas.length; i++) {
-      const p = preguntas[i];
-      if (!p?.id) continue;
-      const indiceElegido = respuestas[i];
-      const textoElegido =
-        indiceElegido !== null && indiceElegido !== undefined && Array.isArray(p.opciones)
-          ? p.opciones[indiceElegido]
-          : null;
-      const esCorrecta = indiceElegido === p.correcta;
-
-      let opcionId = null;
-      if (textoElegido !== null) {
-        const resOp = await client.query(
-          `SELECT id FROM opciones WHERE pregunta_id = $1 AND texto = $2 LIMIT 1`,
-          [p.id, textoElegido]
-        );
-        if (resOp.rowCount > 0) opcionId = resOp.rows[0].id;
-      }
-
+    for (const d of detalle) {
       await client.query(
         `INSERT INTO respuestas (partida_id, usuario_id, pregunta_id, opcion_id, es_correcta, puntos_sumados, dominada)
          VALUES ($1, $2, $3, $4, $5, $6, FALSE)`,
-        [partidaId, usuarioId, p.id, opcionId, esCorrecta, esCorrecta ? PUNTOS_POR_ACIERTO : DESCUENTO_POR_FALLO]
+        [partidaId, usuarioId, d.pregunta_id, d.opcion_id, d.es_correcta, d.total]
       );
     }
 
@@ -632,7 +744,7 @@ export async function guardarPuntuacionTrivia(req, res) {
            racha_actual = $2,
            mejor_racha = GREATEST(mejor_racha, $2)
        WHERE id = $3`,
-      [puntos, rachaMax ?? 0, usuarioId]
+      [puntos, rachaMax, usuarioId]
     );
 
     const semanaActual = obtenerTemporadaSemanal();
@@ -689,9 +801,10 @@ export async function guardarPuntuacionTrivia(req, res) {
     return res.status(201).json({
       partida,
       posicionGlobal: resPos.rows[0]?.posicion ?? 1,
+      detalle,
     });
   } catch (err) {
-    await client.query('ROLLBACK');
+    await client.query('ROLLBACK').catch(() => {});
     console.error('Error en guardarPuntuacionTrivia:', err);
     return res.status(500).json({
       mensaje: 'Error al guardar la puntuación en el servidor',

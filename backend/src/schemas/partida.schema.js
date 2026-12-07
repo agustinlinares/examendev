@@ -23,18 +23,29 @@ export const finalizarPartidaSchema = z.object({
   tiempo_segundos: z.coerce.number().int().min(0).default(0),
 });
 
-// Schema para POST /puntuaciones (Contrato de docs/API.md para partidas de Trivia)
+// Schema para cada respuesta individual enviada en una partida de Trivia
+const respuestaTriviaItemSchema = z.object({
+  pregunta_id: z.string().min(1, 'pregunta_id es obligatorio'),
+  opcion_id: z.coerce.number().int().positive().nullable().optional(),
+  opcion_texto: z.string().nullable().optional(),
+  opcion_indice: z.coerce.number().int().min(0).max(10).nullable().optional(),
+  tiempo_segundos: z.coerce.number().min(0).max(20).optional(),
+});
+
+// Schema para POST /puntuaciones: el cliente solo envía las respuestas elegidas y el tiempo;
+// el servidor corrige contra PostgreSQL y calcula puntos, aciertos y racha.
 export const puntuacionTriviaSchema = z
   .object({
     moduloId: z.string().min(1, 'El módulo es obligatorio'),
-    puntos: z.coerce.number().int().min(0).max(10000),
-    aciertos: z.coerce.number().int().min(0),
-    total: z.coerce.number().int().min(1).max(100),
-    rachaMax: z.coerce.number().int().min(0).default(0),
-    segundos: z.coerce.number().int().min(0).default(0),
-    preguntas: z.array(z.any()).optional(),
-    respuestas: z.array(z.any()).optional(),
+    respuestas: z
+      .array(respuestaTriviaItemSchema)
+      .min(1, 'Debes enviar al menos una respuesta')
+      .max(30, 'Una partida de trivia no puede tener más de 30 preguntas'),
   })
-  .refine((d) => d.aciertos <= d.total, {
-    message: 'El número de aciertos no puede superar el total de preguntas',
-  });
+  .refine(
+    (d) => {
+      const ids = d.respuestas.map((r) => r.pregunta_id);
+      return new Set(ids).size === ids.length;
+    },
+    { message: 'No se pueden enviar preguntas duplicadas en la misma partida' }
+  );
