@@ -2,8 +2,7 @@ import crypto from 'node:crypto';
 import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
 import { query } from '../db/pool.js';
-
-const JWT_SECRET = process.env.JWT_SECRET || 'examendev_clave_secreta_super_segura_2026';
+import { JWT_SECRET } from '../config/env.js';
 
 // Tokens de recuperación temporales en memoria (caducan a los 30 min)
 const tokensRecuperacion = new Map();

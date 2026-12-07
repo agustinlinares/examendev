@@ -1,6 +1,6 @@
+import './config/env.js';
 import express from 'express';
 import cors from 'cors';
-import dotenv from 'dotenv';
 
 import authRoutes from './routes/auth.routes.js';
 import perfilRoutes from './routes/perfil.routes.js';
@@ -11,8 +11,6 @@ import rankingRoutes from './routes/ranking.routes.js';
 import studioRoutes from './routes/studio.routes.js';
 import adminRoutes from './routes/admin.routes.js';
 import { asegurarBaseDeDatosLista } from './db/init.js';
-
-dotenv.config();
 
 const app = express();
 const PORT = process.env.PORT || 3000;

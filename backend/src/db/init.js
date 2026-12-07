@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import pg from 'pg';
+import { DATABASE_URL } from '../config/env.js';
 import { pool, query } from './pool.js';
 import { seed } from './seed.js';
 import { asegurarAdmin } from './admin.js';
@@ -14,7 +15,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 async function probarConexionPostgres() {
-  const dbUrl = new URL(process.env.DATABASE_URL || 'postgresql://postgres:260504May@localhost:5432/examendev');
+  const dbUrl = new URL(DATABASE_URL);
   dbUrl.pathname = '/postgres';
   const client = new pg.Client({ connectionString: dbUrl.toString(), connectionTimeoutMillis: 2500 });
   try {
@@ -58,7 +59,7 @@ export async function asegurarBaseDeDatosLista() {
     }
 
     // 1. Asegurar que la BD examendev existe
-    const dbUrl = new URL(process.env.DATABASE_URL || 'postgresql://postgres:260504May@localhost:5432/examendev');
+    const dbUrl = new URL(DATABASE_URL);
     const dbName = dbUrl.pathname.replace(/^\//, '');
     dbUrl.pathname = '/postgres';
     const adminClient = new pg.Client({ connectionString: dbUrl.toString() });
