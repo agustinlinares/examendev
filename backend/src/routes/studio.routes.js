@@ -1,7 +1,11 @@
 import { Router } from 'express';
 import { query } from '../db/pool.js';
+import { verificarToken, soloAdmin } from '../middlewares/auth.middleware.js';
 
 const router = Router();
+
+// Todas las rutas de Studio requieren sesión válida de administrador
+router.use(verificarToken, soloAdmin);
 
 const TABLAS_PERMITIDAS = [
   'usuarios',

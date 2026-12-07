@@ -32,7 +32,9 @@ apiRouter.use('/auth', authRoutes);
 apiRouter.use('/', perfilRoutes);
 apiRouter.use('/stats', statsRoutes);
 apiRouter.use('/ranking', rankingRoutes);
-apiRouter.use('/studio', studioRoutes);
+if (process.env.NODE_ENV !== 'production') {
+  apiRouter.use('/studio', studioRoutes);
+}
 apiRouter.use('/admin', adminRoutes);
 apiRouter.use('/', catalogoRoutes);
 apiRouter.use('/', partidasRoutes);
