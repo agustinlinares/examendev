@@ -22,6 +22,16 @@ export default function Login() {
   const [errorGeneral, setErrorGeneral] = useState(null);
   const [enviando, setEnviando] = useState(false);
   const alertaRef = useRef(null);
+  // Aviso tras borrar la cuenta desde el perfil (se muestra una vez).
+  const [cuentaBorrada] = useState(() => {
+    try {
+      const marca = sessionStorage.getItem('examendev:cuenta-borrada') === '1';
+      sessionStorage.removeItem('examendev:cuenta-borrada');
+      return marca || params.get('cuenta') === 'borrada';
+    } catch {
+      return params.get('cuenta') === 'borrada';
+    }
+  });
 
   useEffect(() => {
     if (errorGeneral) alertaRef.current?.focus();
@@ -63,6 +73,11 @@ export default function Login() {
         )}
         {USAR_MOCK && <AvisoDemo />}
 
+        {cuentaBorrada && !errorGeneral && (
+          <p className="alerta alerta--ok" role="status">
+            Tu cuenta y todos sus datos se han borrado. Si algún día quieres volver, puedes crear una nueva.
+          </p>
+        )}
         {errorGeneral && (
           <div className="alerta alerta--error" role="alert" tabIndex={-1} ref={alertaRef}>
             {errorGeneral}

@@ -79,14 +79,29 @@ Los **logros** no los guarda el backend: el frontend los calcula a partir de `es
 | Método | Ruta | Cuerpo / query | Respuesta |
 |---|---|---|---|
 | POST | `/trivia/iniciar` | `{ moduloId, tema?, cantidad? }` (con token) | `201 { sesionId, moduloId, iniciadaEn, segundosPorPregunta, preguntas }` (sin respuestas; máx. 3/min) |
-| POST | `/trivia/:sesionId/comprobar` | `{ pregunta_id, opcion_id? \| opcion_texto? }` (con token) | `200 { pregunta_id, es_correcta, opcion_correcta_id, opcion_correcta_texto, explicacion, dificultad }` |
-| POST | `/puntuaciones` | `{ sesionId, moduloId, respuestas: [{ pregunta_id, opcion_texto \| opcion_id, tiempo_segundos }] }` (con token) | `201 { partida: Partida, posicionGlobal, detalle }` (`409` si la sesión ya se envió) |
-| GET | `/ranking` | `?tipo=global\|modulo\|semanal&moduloId=&ciclo=&limite=50` | `200 { filas: FilaRanking[], total, miPosicion: FilaRanking \| null }` |
+| POST | `/trivia/:sesionId/mostrar` | `{ pregunta_id }` (con token) | `200 { indice, segundosPorPregunta }` — el navegador avisa de que enseña la pregunta que toca; desde ese momento el servidor cuenta su tiempo |
+| POST | `/trivia/:sesionId/comprobar` | `{ pregunta_id, opcion_id? \| opcion_texto? }` (con token) | `200 { pregunta_id, indice, es_correcta, fuera_de_tiempo, tiempo_segundos, opcion_correcta_id, opcion_correcta_texto, explicacion, dificultad }` |
+| POST | `/puntuaciones` | `{ sesionId, moduloId }` (con token) | `201 { partida: Partida, posicionGlobal, mejorMarcaAnterior, nuevaMejorMarca, detalle }` (`409` si la sesión ya se envió) |
+| GET | `/ranking` | `?tipo=global\|modulo\|semanal&moduloId=&ciclo=&limite=50` (con token) | `200 { filas: FilaRanking[], total, miPosicion: FilaRanking \| null }` |
 
-- `tipo=global`: suma de puntos de todas las partidas.
-- `tipo=modulo`: solo las partidas de `moduloId` (obligatorio en este tipo).
-- `tipo=semanal`: partidas desde el lunes a las 00:00 (hora de Madrid) de la semana actual.
-- `ciclo` (opcional, para `global` y `semanal`): solo partidas de módulos de ese ciclo (`DAM`, `DAW`, `ASIR`, `SMR`).
+Flujo de una partida de trivia (el servidor manda; el navegador solo enseña y avisa):
+
+1. `POST /trivia/iniciar` reparte las preguntas sin respuestas.
+2. Para cada pregunta, en orden: `POST /trivia/:sesionId/mostrar` al enseñarla y `POST /trivia/:sesionId/comprobar` al responder.
+   Cada pregunta se responde **una sola vez y en orden** (`409` si se repite o se salta). El servidor guarda la opción y mide el
+   tiempo desde `mostrar`; si pasan más de 20 s (+3 s de margen por la red), cuenta como agotada. Si el navegador no avisa con
+   `mostrar`, el tiempo se mide desde la respuesta anterior.
+3. `POST /puntuaciones` cierra la partida y la puntúa **solo con lo que guardó el servidor**: las preguntas sin responder cuentan
+   como agotadas y cualquier `respuestas` que envíe el navegador se ignora (se acepta por compatibilidad).
+
+Ranking (solo cuentan las partidas de **trivia**; práctica, examen y repaso no puntúan en el ranking):
+
+- En cada módulo cuenta la **mejor partida** de cada usuario. Jugar más no suma; jugar mejor, sí.
+- `tipo=global`: suma de la mejor partida de cada módulo.
+- `tipo=modulo`: la mejor partida en `moduloId` (obligatorio en este tipo).
+- `tipo=semanal`: como el global, pero solo con partidas desde el lunes a las 00:00 de la semana actual.
+- `ciclo` (opcional, para `global` y `semanal`): solo módulos de ese ciclo (`DAM`, `DAW`, `ASIR`, `SMR`).
+- `FilaRanking` incluye `partidas` (partidas jugadas) y `modulos` (módulos con alguna partida).
 - Orden: puntos descendente; en empate, mejor racha descendente.
 - `miPosicion`: la fila del usuario autenticado aunque no esté en el top (`null` si no hay token o no ha jugado).
 

@@ -37,6 +37,11 @@ export const comprobarTriviaRespuestaSchema = z.object({
   opcion_texto: z.string().nullable().optional(),
 });
 
+// Schema para POST /trivia/:sesionId/mostrar (el navegador avisa de qué pregunta enseña)
+export const mostrarTriviaSchema = z.object({
+  pregunta_id: z.string({ error: 'pregunta_id es obligatorio' }).trim().min(1, 'pregunta_id es obligatorio'),
+});
+
 // Schema para cada respuesta individual enviada en una partida de Trivia
 const respuestaTriviaItemSchema = z.object({
   pregunta_id: z.string({ error: 'pregunta_id es obligatorio' }).min(1, 'pregunta_id es obligatorio'),
@@ -46,21 +51,11 @@ const respuestaTriviaItemSchema = z.object({
   tiempo_segundos: z.coerce.number().min(0).max(20).optional(),
 });
 
-// Schema para POST /puntuaciones: el cliente envía el sesionId repartido por /trivia/iniciar
-// y las respuestas elegidas; el servidor valida la sesión, los tiempos y calcula puntos y racha.
-export const puntuacionTriviaSchema = z
-  .object({
-    sesionId: z.string({ error: 'sesionId es obligatorio' }).trim().min(1, 'sesionId es obligatorio'),
-    moduloId: z.string({ error: 'El módulo es obligatorio' }).trim().min(1, 'El módulo es obligatorio'),
-    respuestas: z
-      .array(respuestaTriviaItemSchema, { error: 'Debes enviar las respuestas de la partida' })
-      .min(1, 'Debes enviar al menos una respuesta')
-      .max(30, 'Una partida de trivia no puede tener más de 30 preguntas'),
-  })
-  .refine(
-    (d) => {
-      const ids = d.respuestas.map((r) => r.pregunta_id);
-      return new Set(ids).size === ids.length;
-    },
-    { message: 'No se pueden enviar preguntas duplicadas en la misma partida' }
-  );
+// Schema para POST /puntuaciones: cierra la partida indicada por sesionId. El servidor la puntúa
+// con las respuestas que guardó en /trivia/:sesionId/comprobar; "respuestas" se acepta por
+// compatibilidad con clientes antiguos, pero se ignora.
+export const puntuacionTriviaSchema = z.object({
+  sesionId: z.string({ error: 'sesionId es obligatorio' }).trim().min(1, 'sesionId es obligatorio'),
+  moduloId: z.string({ error: 'El módulo es obligatorio' }).trim().min(1, 'El módulo es obligatorio'),
+  respuestas: z.array(respuestaTriviaItemSchema).max(30).optional(),
+});

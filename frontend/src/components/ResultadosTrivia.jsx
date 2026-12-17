@@ -40,7 +40,9 @@ export default function ResultadosTrivia({ modulo, resumen, onRepetir }) {
     setEnvio({ estado: 'enviando' });
     puntuacionesApi
       .enviarPartida(datosPartida, resumenLocal)
-      .then((r) => setEnvio({ estado: 'ok', posicion: r.posicionGlobal, partida: r.partida }))
+      .then((r) =>
+        setEnvio({ estado: 'ok', posicion: r.posicionGlobal, partida: r.partida, nuevaMejor: r.nuevaMejorMarca, mejorAnterior: r.mejorMarcaAnterior }),
+      )
       .catch((error) => setEnvio({ estado: 'error', error }));
   };
 
@@ -97,7 +99,13 @@ export default function ResultadosTrivia({ modulo, resumen, onRepetir }) {
             </p>
           ) : envio.estado === 'ok' ? (
             <p className="alerta alerta--ok" role="status">
-              Puntuación guardada.{envio.posicion ? ` Vas en la posición ${envio.posicion} del ranking global.` : ''}{' '}
+              Puntuación guardada.{' '}
+              {envio.nuevaMejor === false
+                ? `Tu mejor partida en ${modulo.nombre} sigue siendo de ${formatearPuntos(envio.mejorAnterior)} puntos: en el ranking cuenta la mejor de cada módulo.`
+                : envio.nuevaMejor && envio.mejorAnterior > 0
+                  ? `¡Nueva mejor marca en ${modulo.nombre}! (antes, ${formatearPuntos(envio.mejorAnterior)}).`
+                  : ''}
+              {envio.posicion ? ` Vas en la posición ${envio.posicion} del ranking global.` : ''}{' '}
               <Link to="/ranking" className="enlace">
                 Ver ranking
               </Link>

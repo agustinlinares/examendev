@@ -2,10 +2,12 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import Avatar from '../components/Avatar.jsx';
 import Campo from '../components/Campo.jsx';
+import Dialogo from '../components/Dialogo.jsx';
 import { EstadoError, EstadoVacio, Esqueleto, Spinner } from '../components/estados/Estados.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { usePeticion } from '../hooks/usePeticion.js';
 import { usuariosApi } from '../api/usuarios.js';
+import { authApi } from '../api/auth.js';
 import { AVATARES } from '../utils/avatares.js';
 import { evaluarLogros } from '../utils/logros.js';
 import { formatearPuntos } from '../utils/puntos.js';
@@ -100,14 +102,100 @@ function EditarPerfil({ usuario, onGuardado }) {
   );
 }
 
+// Borrar la cuenta: hay que escribir el nick para confirmar, porque no se puede deshacer.
+function BorrarCuenta({ usuario, token, onBorrada }) {
+  const [abierto, setAbierto] = useState(false);
+  const [confirmacion, setConfirmacion] = useState('');
+  const [estado, setEstado] = useState({ trabajando: false, error: null });
+  const coincide = confirmacion.trim() === usuario.nick;
+
+  const cerrar = () => {
+    if (estado.trabajando) return;
+    setAbierto(false);
+    setConfirmacion('');
+    setEstado({ trabajando: false, error: null });
+  };
+
+  const borrar = async () => {
+    setEstado({ trabajando: true, error: null });
+    try {
+      await authApi.eliminarCuenta(token);
+      onBorrada();
+    } catch (err) {
+      setEstado({ trabajando: false, error: err.message });
+    }
+  };
+
+  return (
+    <div className="tarjeta perfil__peligro">
+      <h2 className="perfil__titulo">Borrar mi cuenta</h2>
+      <p className="texto-suave">
+        Se borrarán tu perfil, tus partidas, tus respuestas y tu posición en el ranking. No se puede deshacer. Más información en la{' '}
+        <Link to="/privacidad#derechos" className="enlace">
+          política de privacidad
+        </Link>
+        .
+      </p>
+      <button type="button" className="btn btn--peligro btn--sm" onClick={() => setAbierto(true)}>
+        Borrar mi cuenta
+      </button>
+
+      <Dialogo
+        abierto={abierto}
+        titulo="¿Borrar tu cuenta para siempre?"
+        peligro
+        onCerrar={cerrar}
+        acciones={
+          <>
+            <button type="button" className="btn btn--fantasma" onClick={cerrar} disabled={estado.trabajando}>
+              Cancelar
+            </button>
+            <button type="button" className="btn btn--peligro" onClick={borrar} disabled={!coincide || estado.trabajando} aria-busy={estado.trabajando}>
+              {estado.trabajando ? 'Borrando…' : 'Borrar mi cuenta'}
+            </button>
+          </>
+        }
+      >
+        <p>
+          Perderás tus <strong>{formatearPuntos(usuario.puntos ?? 0)} puntos</strong>, tu progreso y tu historial. Para confirmar, escribe tu nick:{' '}
+          <strong>{usuario.nick}</strong>
+        </p>
+        <Campo
+          id="confirmar-borrado"
+          etiqueta="Tu nick"
+          value={confirmacion}
+          onChange={(e) => setConfirmacion(e.target.value)}
+          autoComplete="off"
+          spellCheck={false}
+        />
+        {estado.error && (
+          <p className="alerta alerta--error" role="alert">
+            {estado.error}
+          </p>
+        )}
+      </Dialogo>
+    </div>
+  );
+}
+
 export default function Perfil() {
-  const { usuario, actualizarUsuario, cerrarSesion } = useAuth();
+  const { usuario, token, actualizarUsuario, cerrarSesion } = useAuth();
   const navigate = useNavigate();
   const { cargando, datos, error, reintentar } = usePeticion(() => usuariosApi.perfil(), [usuario?.id]);
 
   const salir = () => {
     cerrarSesion();
     navigate('/');
+  };
+  const cuentaBorrada = () => {
+    // La marca sobrevive a la redirección de la ruta privada al cerrar la sesión.
+    try {
+      sessionStorage.setItem('examendev:cuenta-borrada', '1');
+    } catch {
+      // sin almacenamiento de sesión: se usa el parámetro de la URL
+    }
+    cerrarSesion();
+    navigate('/login?cuenta=borrada', { replace: true });
   };
 
   if (cargando && !datos)
@@ -224,6 +312,8 @@ export default function Perfil() {
               </ul>
             )}
           </div>
+
+          <BorrarCuenta usuario={{ ...u, puntos: e.puntos }} token={token} onBorrada={cuentaBorrada} />
         </div>
       </div>
     </section>

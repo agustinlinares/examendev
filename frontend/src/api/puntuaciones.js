@@ -45,6 +45,9 @@ const mock = {
   async iniciarTrivia() {
     return { sesionId: null, preguntas: null };
   },
+  async mostrarPregunta() {
+    return null;
+  },
   async comprobarRespuesta() {
     return null;
   },
@@ -74,10 +77,14 @@ const real = {
       metodo: 'POST',
       cuerpo: { moduloId, ...(tema !== null && tema !== undefined ? { tema } : {}), cantidad },
     }),
-  // Comprueba una respuesta individual durante la partida activa de Trivia.
+  // Avisa de que se enseña la pregunta que toca: desde ese momento el servidor cuenta su tiempo.
+  mostrarPregunta: (sesionId, preguntaId) =>
+    http(`/trivia/${encodeURIComponent(sesionId)}/mostrar`, { metodo: 'POST', cuerpo: { pregunta_id: preguntaId } }),
+  // Responde la pregunta que toca (una vez y en orden); el servidor guarda la respuesta y su tiempo.
   comprobarRespuesta: (sesionId, datos) =>
     http(`/trivia/${encodeURIComponent(sesionId)}/comprobar`, { metodo: 'POST', cuerpo: datos }),
-  // Solo se envían sesionId y las respuestas; el servidor valida la sesión y calcula la puntuación.
+  // Cierra la partida. El servidor la puntúa con lo que guardó en cada /comprobar; las respuestas se
+  // envían solo como resumen (el servidor las ignora).
   enviarPartida: (datos) => http('/puntuaciones', { metodo: 'POST', cuerpo: datos }),
   ranking: ({ tipo, moduloId, ciclo, limite = 50 }) => {
     const q = new URLSearchParams({ tipo, limite: String(limite) });
