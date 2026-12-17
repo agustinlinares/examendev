@@ -92,81 +92,83 @@ async function run() {
 
     const { sesionId, preguntas } = inicio1.data;
 
+    const textoCorrecto = async (preguntaId) =>
+      (await query('SELECT texto FROM opciones WHERE pregunta_id = $1 AND es_correcta = TRUE', [preguntaId])).rows[0].texto;
+    const textoIncorrecto = async (preguntaId) =>
+      (await query('SELECT texto FROM opciones WHERE pregunta_id = $1 AND es_correcta = FALSE LIMIT 1', [preguntaId])).rows[0].texto;
+
     // [3a] POST /puntuaciones sin sesionId -> 400
-    const sinSesionId = await api('POST', '/puntuaciones', {
-      token,
-      body: {
-        moduloId,
-        respuestas: [{ pregunta_id: preguntas[0].id, opcion_texto: preguntas[0].opciones[0], tiempo_segundos: 2 }],
-      },
-    });
+    const sinSesionId = await api('POST', '/puntuaciones', { token, body: { moduloId } });
     assert.equal(sinSesionId.status, 400, 'POST /puntuaciones sin sesionId debe dar 400');
 
-    // [3b] Envío instantáneo (< 0.3s por respuesta) con 3 respuestas -> 400
-    const demasiadoRapido = await api('POST', '/puntuaciones', {
+    // [3b] Las preguntas se responden en orden: comprobar la segunda antes que la primera -> 409
+    const fueraDeTurno = await api('POST', `/trivia/${sesionId}/comprobar`, {
       token,
-      body: {
-        sesionId,
-        moduloId,
-        respuestas: preguntas.map((p) => ({
-          pregunta_id: p.id,
-          opcion_texto: p.opciones[0],
-          tiempo_segundos: 0,
-        })),
-      },
+      body: { pregunta_id: preguntas[1].id, opcion_texto: preguntas[1].opciones[0] },
     });
-    assert.equal(demasiadoRapido.status, 400, `Envío instantáneo debe dar 400, devolvió ${demasiadoRapido.status}`);
+    assert.equal(fueraDeTurno.status, 409, `Responder fuera de turno debe dar 409 (devolvió ${fueraDeTurno.status})`);
 
-    // Comprobar en vivo la primera pregunta con POST /trivia/:sesionId/comprobar
+    // [3c] Mostrar la primera, esperar y responderla bien: el servidor mide el tiempo con su reloj
+    assert.equal((await api('POST', `/trivia/${sesionId}/mostrar`, { token, body: { pregunta_id: preguntas[0].id } })).status, 200);
+    await esperar(700);
     const comp = await api('POST', `/trivia/${sesionId}/comprobar`, {
       token,
-      body: { pregunta_id: preguntas[0].id, opcion_texto: preguntas[0].opciones[0] },
+      body: { pregunta_id: preguntas[0].id, opcion_texto: await textoCorrecto(preguntas[0].id) },
     });
     assert.equal(comp.status, 200, `Comprobar respuesta falló: ${JSON.stringify(comp.data)}`);
-    assert.ok(comp.data.opcion_correcta_texto, 'Debe devolver la opción correcta al comprobar');
+    assert.equal(comp.data.es_correcta, true);
+    assert.ok(comp.data.tiempo_segundos >= 0.6, `El tiempo lo mide el servidor (${comp.data.tiempo_segundos} s)`);
 
-    // Esperar > 1s para cumplir el tiempo mínimo humano de 3 preguntas (0.9s)
-    await esperar(1100);
-
-    // [3c] Envío válido -> 201 y cálculo en servidor
-    const envioOk = await api('POST', '/puntuaciones', {
+    // [3d] Cada pregunta se responde una sola vez -> 409 al repetir
+    const repetida = await api('POST', `/trivia/${sesionId}/comprobar`, {
       token,
-      body: {
-        sesionId,
-        moduloId,
-        respuestas: preguntas.map((p, idx) => ({
-          pregunta_id: p.id,
-          opcion_texto: idx === 0 ? comp.data.opcion_correcta_texto : p.opciones[0],
-          tiempo_segundos: 0, // El servidor debe aplicar suelo mínimo (0.5s), nunca aceptar 0
-        })),
-      },
+      body: { pregunta_id: preguntas[0].id, opcion_texto: await textoCorrecto(preguntas[0].id) },
     });
+    assert.equal(repetida.status, 409, 'Responder dos veces la misma pregunta debe dar 409');
+
+    // [3e] Al cerrar la partida, lo que mande el navegador se ignora: las 2 preguntas sin responder
+    //      cuentan como agotadas aunque el cliente diga que las acertó en 0 segundos.
+    const respuestasFalsas = [];
+    for (const p of preguntas) {
+      respuestasFalsas.push({ pregunta_id: p.id, opcion_texto: await textoCorrecto(p.id), tiempo_segundos: 0 });
+    }
+    const envioOk = await api('POST', '/puntuaciones', { token, body: { sesionId, moduloId, respuestas: respuestasFalsas } });
     assert.equal(envioOk.status, 201, `Envío válido falló: ${JSON.stringify(envioOk.data)}`);
-    assert.ok(envioOk.data.partida?.puntos >= 100, 'Debe calcular puntos por el acierto confirmado');
-    assert.ok(envioOk.data.detalle[0].tiempo_segundos >= 0.5, 'No debe aceptar tiempo 0');
+    assert.equal(envioOk.data.partida.aciertos, 1, 'Solo cuenta el acierto que el servidor registró');
+    assert.equal(envioOk.data.partida.total, preguntas.length);
+    assert.ok(envioOk.data.detalle[0].tiempo_segundos >= 0.6, 'El tiempo es el medido por el servidor, no el declarado');
+    const puntosPartida1 = envioOk.data.partida.puntos;
 
-    // [3d] Reenvío de la misma sesionId -> 409
-    const duplicado = await api('POST', '/puntuaciones', {
-      token,
-      body: {
-        sesionId,
-        moduloId,
-        respuestas: [{ pregunta_id: preguntas[0].id, opcion_texto: comp.data.opcion_correcta_texto, tiempo_segundos: 2 }],
-      },
-    });
+    // [3f] Reenvío de la misma sesionId -> 409
+    const duplicado = await api('POST', '/puntuaciones', { token, body: { sesionId, moduloId } });
     assert.equal(duplicado.status, 409, 'Un segundo envío de la misma partida debe devolver 409');
-    console.log('✔ [3] POST /puntuaciones valida sesionId, tiempo mínimo, calcula puntos y bloquea duplicados (409)');
+    console.log('✔ [3] Trivia: respuestas en orden y una sola vez, tiempo medido por el servidor y sin reenvíos (409)');
 
-    // [4] Límite de partidas de trivia por minuto (ya hicimos 1; la 2ª y 3ª pasan, la 4ª da 429)
+    // [4] Ranking: cada módulo cuenta solo la mejor partida (jugar una peor no suma)
     const inicio2 = await api('POST', '/trivia/iniciar', { token, body: { moduloId, cantidad: 2 } });
     assert.equal(inicio2.status, 201, '2ª partida en el minuto debe permitirse');
+    const s2 = inicio2.data;
+    for (const p of s2.preguntas) {
+      await api('POST', `/trivia/${s2.sesionId}/mostrar`, { token, body: { pregunta_id: p.id } });
+      await api('POST', `/trivia/${s2.sesionId}/comprobar`, { token, body: { pregunta_id: p.id, opcion_texto: await textoIncorrecto(p.id) } });
+    }
+    const envio2 = await api('POST', '/puntuaciones', { token, body: { sesionId: s2.sesionId, moduloId } });
+    assert.equal(envio2.status, 201);
+    assert.equal(envio2.data.partida.puntos, 0, 'Una partida sin aciertos da 0 puntos');
+    const ranking = await api('GET', `/ranking?tipo=modulo&modulo_id=${moduloId}`, { token });
+    assert.equal(ranking.status, 200);
+    assert.equal(ranking.data.miPosicion?.puntos, puntosPartida1, 'En el ranking cuenta la mejor partida del módulo, no la suma');
+    assert.equal(ranking.data.miPosicion?.partidas, 2);
+    console.log('✔ [4] El ranking cuenta la mejor partida de cada módulo');
+
+    // [5] Límite de partidas de trivia por minuto (ya hicimos 2; la 3ª pasa, la 4ª da 429)
     const inicio3 = await api('POST', '/trivia/iniciar', { token, body: { moduloId, cantidad: 2 } });
     assert.equal(inicio3.status, 201, '3ª partida en el minuto debe permitirse');
     const inicio4 = await api('POST', '/trivia/iniciar', { token, body: { moduloId, cantidad: 2 } });
     assert.equal(inicio4.status, 429, `4ª partida en el mismo minuto debe devolver 429 (devolvió ${inicio4.status})`);
-    console.log('✔ [4] POST /trivia/iniciar limita a 3 partidas por minuto por usuario (429)');
+    console.log('✔ [5] POST /trivia/iniciar limita a 3 partidas por minuto por usuario (429)');
 
-    // [5] DELETE /api/auth/me
+    // [6] DELETE /api/auth/me
     const borrarSinToken = await api('DELETE', '/api/auth/me');
     assert.equal(borrarSinToken.status, 401, 'DELETE /api/auth/me sin token debe devolver 401');
 
@@ -177,7 +179,7 @@ async function run() {
 
     const yoTrasBorrar = await api('GET', '/api/auth/me', { token });
     assert.equal(yoTrasBorrar.status, 401, 'Tras borrar la cuenta, el token antiguo debe devolver 401');
-    console.log('✔ [5] DELETE /api/auth/me elimina la cuenta y sus datos asociados');
+    console.log('✔ [6] DELETE /api/auth/me elimina la cuenta y sus datos asociados');
 
     console.log('\n🎉 PRUEBAS DE TRIVIA Y BORRADO DE CUENTA SUPERADAS.');
   } finally {

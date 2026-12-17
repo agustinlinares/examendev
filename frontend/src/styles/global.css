@@ -6000,3 +6000,28 @@ html {
   margin: 0.6rem 0 0;
   font-size: 0.85rem;
 }
+
+/* ---------- Perfil: borrar la cuenta ---------- */
+.perfil__peligro {
+  margin-top: 1.5rem;
+  border-color: color-mix(in srgb, var(--error, #c0392b) 35%, var(--borde));
+}
+
+.perfil__peligro p {
+  margin: 0.4rem 0 1rem;
+  font-size: 0.9rem;
+}
+
+/* Buscador del selector de módulos: mismo aspecto que los demás campos del panel (también en modo oscuro) */
+.selector-modulos__barra input {
+  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--borde);
+  border-radius: var(--radio-sm);
+  background: var(--panel);
+  color: var(--texto);
+  font: inherit;
+}
+
+.selector-modulos__barra input::placeholder {
+  color: var(--texto-3);
+}

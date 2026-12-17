@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { pool, query } from '../db/pool.js';
+import { calcularClasificacion } from './ranking.controller.js';
 
 // Reglas del juego según el PDF (Página 3)
 const PUNTOS_POR_ACIERTO = 5;   // +5 puntos por respuesta correcta (150 máx en 30 preguntas)
@@ -12,7 +13,8 @@ const TRIVIA = {
   bonusMaxRapidez: 50,
   maxPartidasPorMinuto: 3,
   minSegundosPorRespuesta: 0.5,
-  minSegundosRealesPorRespuesta: 0.3,
+  // Margen por la latencia de red: una respuesta que llega hasta 3 s después del límite aún cuenta.
+  margenRespuestaSegundos: 3,
   margenCaducidadSegundos: 300,
   multiplicadores: [
     { desde: 5, valor: 2 },
@@ -741,77 +743,188 @@ export async function iniciarPartidaTrivia(req, res) {
   }
 }
 
-// POST /trivia/:sesionId/comprobar -> Comprueba en vivo una respuesta de una sesión activa de Trivia
-export async function comprobarRespuestaTrivia(req, res) {
+// Bloquea la sesión de trivia del usuario (FOR UPDATE) y valida que siga abierta.
+// Devuelve { sesion } o { error: { status, cuerpo } }.
+async function bloquearSesionTrivia(client, sesionId, usuarioId) {
+  const resSesion = await client.query(
+    `SELECT id, usuario_id, modulo_id, pregunta_ids, respuestas, indice_mostrado,
+            iniciada_en, finalizada_en, pregunta_mostrada_en,
+            EXTRACT(EPOCH FROM (NOW() - iniciada_en))::float AS transcurrido_segundos
+     FROM trivia_sesiones
+     WHERE id = $1
+     FOR UPDATE`,
+    [sesionId]
+  );
+  if (resSesion.rowCount === 0 || Number(resSesion.rows[0].usuario_id) !== Number(usuarioId)) {
+    return {
+      error: {
+        status: 404,
+        cuerpo: { mensaje: 'La sesión de trivia no existe o no pertenece a tu cuenta.', error: 'Sesión de trivia no encontrada.' },
+      },
+    };
+  }
+  const sesion = resSesion.rows[0];
+  if (sesion.finalizada_en) {
+    return {
+      error: {
+        status: 409,
+        cuerpo: { mensaje: 'Esta partida de trivia ya ha finalizado.', error: 'Sesión ya finalizada.' },
+      },
+    };
+  }
+  const ids = Array.isArray(sesion.pregunta_ids) ? sesion.pregunta_ids : [];
+  const maxDuracion = ids.length * TRIVIA.segundosPorPregunta + TRIVIA.margenCaducidadSegundos;
+  if (Number(sesion.transcurrido_segundos) > maxDuracion) {
+    return {
+      error: {
+        status: 400,
+        cuerpo: { mensaje: 'La partida de trivia ha caducado por exceso de tiempo.', error: 'Sesión de trivia caducada.' },
+      },
+    };
+  }
+  sesion.pregunta_ids = ids;
+  sesion.respuestas = Array.isArray(sesion.respuestas) ? sesion.respuestas : [];
+  return { sesion };
+}
+
+// Comprueba que la pregunta indicada es la que toca ahora (las preguntas se contestan en orden y una sola vez).
+function errorDeTurno(sesion, preguntaId) {
+  const indice = sesion.respuestas.length;
+  if (indice >= sesion.pregunta_ids.length) {
+    return { status: 409, cuerpo: { mensaje: 'Ya has respondido todas las preguntas de esta partida.', error: 'Partida completa.' } };
+  }
+  if (!sesion.pregunta_ids.includes(preguntaId)) {
+    return { status: 403, cuerpo: { mensaje: 'Esa pregunta no pertenece a esta partida de trivia.', error: 'Pregunta fuera de la sesión.' } };
+  }
+  if (sesion.respuestas.some((r) => r.pregunta_id === preguntaId)) {
+    return { status: 409, cuerpo: { mensaje: 'Esa pregunta ya está respondida.', error: 'Pregunta ya respondida.' } };
+  }
+  if (sesion.pregunta_ids[indice] !== preguntaId) {
+    return {
+      status: 409,
+      cuerpo: { mensaje: `Las preguntas se responden en orden: ahora toca la ${indice + 1}.`, error: 'Pregunta fuera de turno.' },
+    };
+  }
+  return null;
+}
+
+// POST /trivia/:sesionId/mostrar -> El navegador avisa de que muestra la pregunta que toca:
+// desde ese momento el servidor cuenta su tiempo.
+export async function mostrarPreguntaTrivia(req, res) {
+  const client = await pool.connect();
   try {
-    const usuarioId = req.usuario.id;
-    const sesionId = req.params.sesionId?.trim();
+    await client.query('BEGIN');
+    const { sesion, error } = await bloquearSesionTrivia(client, req.params.sesionId?.trim(), req.usuario.id);
+    if (error) {
+      await client.query('ROLLBACK');
+      return res.status(error.status).json(error.cuerpo);
+    }
+    const turno = errorDeTurno(sesion, req.body.pregunta_id);
+    if (turno) {
+      await client.query('ROLLBACK');
+      return res.status(turno.status).json(turno.cuerpo);
+    }
+    const indice = sesion.respuestas.length;
+    // Solo cuenta la primera vez que se muestra cada pregunta: repetir la llamada no reinicia el reloj.
+    if (sesion.indice_mostrado !== indice) {
+      await client.query('UPDATE trivia_sesiones SET indice_mostrado = $1, pregunta_mostrada_en = NOW() WHERE id = $2', [
+        indice,
+        sesion.id,
+      ]);
+    }
+    await client.query('COMMIT');
+    return res.json({ indice, segundosPorPregunta: TRIVIA.segundosPorPregunta });
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    console.error('Error en mostrarPreguntaTrivia:', err);
+    return res.status(500).json({ mensaje: 'Error al mostrar la pregunta de trivia.', error: 'Error al mostrar la pregunta de trivia.' });
+  } finally {
+    client.release();
+  }
+}
+
+// POST /trivia/:sesionId/comprobar -> Responde la pregunta que toca (una sola vez y en orden).
+// El servidor guarda la opción elegida y mide el tiempo con su propio reloj desde que se mostró.
+export async function comprobarRespuestaTrivia(req, res) {
+  const client = await pool.connect();
+  try {
     const { pregunta_id, opcion_id, opcion_texto } = req.body;
+    await client.query('BEGIN');
+    const { sesion, error } = await bloquearSesionTrivia(client, req.params.sesionId?.trim(), req.usuario.id);
+    if (error) {
+      await client.query('ROLLBACK');
+      return res.status(error.status).json(error.cuerpo);
+    }
+    const turno = errorDeTurno(sesion, pregunta_id);
+    if (turno) {
+      await client.query('ROLLBACK');
+      return res.status(turno.status).json(turno.cuerpo);
+    }
+    const indice = sesion.respuestas.length;
 
-    const resSesion = await query(
-      `SELECT id, usuario_id, pregunta_ids, finalizada_en
-       FROM trivia_sesiones
-       WHERE id = $1 AND usuario_id = $2`,
-      [sesionId, usuarioId]
+    // Tiempo medido por el servidor: desde que se mostró esta pregunta; si el navegador no avisó,
+    // desde la respuesta anterior o desde el inicio de la partida.
+    const resTiempo = await client.query(
+      `SELECT EXTRACT(EPOCH FROM (NOW() - $1::timestamp))::float AS segundos`,
+      [
+        sesion.indice_mostrado === indice && sesion.pregunta_mostrada_en
+          ? sesion.pregunta_mostrada_en
+          : sesion.respuestas.at(-1)?.respondida_en ?? sesion.iniciada_en,
+      ]
     );
-    if (resSesion.rowCount === 0) {
-      return res.status(404).json({
-        mensaje: 'Sesión de trivia no encontrada.',
-        error: 'Sesión no encontrada.',
-      });
-    }
-    const sesion = resSesion.rows[0];
-    if (sesion.finalizada_en) {
-      return res.status(409).json({
-        mensaje: 'Esta partida de trivia ya ha finalizado.',
-        error: 'Sesión ya finalizada.',
-      });
-    }
+    const segundosReales = Math.max(0, Number(resTiempo.rows[0].segundos) || 0);
+    const fueraDeTiempo = segundosReales > TRIVIA.segundosPorPregunta + TRIVIA.margenRespuestaSegundos;
 
-    const idsPermitidos = Array.isArray(sesion.pregunta_ids) ? sesion.pregunta_ids : [];
-    if (!idsPermitidos.includes(pregunta_id)) {
-      return res.status(403).json({
-        mensaje: 'Esa pregunta no pertenece a esta partida de trivia.',
-        error: 'Pregunta fuera de la sesión.',
-      });
-    }
-
-    const resPreg = await query(
-      `SELECT p.id, p.explicacion, p.dificultad
-       FROM preguntas p
-       WHERE p.id = $1 AND p.activa = TRUE`,
-      [pregunta_id]
-    );
-    if (resPreg.rowCount === 0) {
-      return res.status(404).json({ mensaje: 'Pregunta no encontrada.', error: 'Pregunta no encontrada.' });
-    }
-
-    const resOps = await query(
-      'SELECT id, texto, es_correcta FROM opciones WHERE pregunta_id = $1 ORDER BY id ASC',
-      [pregunta_id]
-    );
+    const resPreg = await client.query('SELECT id, explicacion, dificultad FROM preguntas WHERE id = $1', [pregunta_id]);
+    const resOps = await client.query('SELECT id, texto, es_correcta FROM opciones WHERE pregunta_id = $1 ORDER BY id ASC', [
+      pregunta_id,
+    ]);
     const correcta = resOps.rows.find((o) => o.es_correcta) ?? null;
-    const elegida =
-      opcion_id !== null && opcion_id !== undefined
+    const elegida = fueraDeTiempo
+      ? null
+      : opcion_id !== null && opcion_id !== undefined
         ? resOps.rows.find((o) => Number(o.id) === Number(opcion_id)) ?? null
         : opcion_texto !== null && opcion_texto !== undefined
           ? resOps.rows.find((o) => o.texto === opcion_texto) ?? null
           : null;
+    const tiempo = elegida
+      ? Math.max(TRIVIA.minSegundosPorRespuesta, Math.min(TRIVIA.segundosPorPregunta, segundosReales))
+      : TRIVIA.segundosPorPregunta;
+
+    const registro = {
+      pregunta_id,
+      opcion_id: elegida?.id ?? null,
+      es_correcta: Boolean(elegida?.es_correcta),
+      tiempo_segundos: Math.round(tiempo * 10) / 10,
+      fuera_de_tiempo: fueraDeTiempo,
+      respondida_en: new Date().toISOString(),
+    };
+    await client.query(`UPDATE trivia_sesiones SET respuestas = respuestas || $1::jsonb WHERE id = $2`, [
+      JSON.stringify([registro]),
+      sesion.id,
+    ]);
+    await client.query('COMMIT');
 
     return res.json({
       pregunta_id,
-      es_correcta: Boolean(elegida?.es_correcta),
+      indice,
+      es_correcta: registro.es_correcta,
+      fuera_de_tiempo: fueraDeTiempo,
+      tiempo_segundos: registro.tiempo_segundos,
       opcion_correcta_id: correcta?.id ?? null,
       opcion_correcta_texto: correcta?.texto ?? null,
-      explicacion: resPreg.rows[0].explicacion ?? '',
-      dificultad: resPreg.rows[0].dificultad ?? 'media',
+      explicacion: resPreg.rows[0]?.explicacion ?? '',
+      dificultad: resPreg.rows[0]?.dificultad ?? 'media',
     });
   } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
     console.error('Error en comprobarRespuestaTrivia:', err);
     return res.status(500).json({
       mensaje: 'Error al comprobar la respuesta de trivia.',
       error: 'Error al comprobar la respuesta de trivia.',
     });
+  } finally {
+    client.release();
   }
 }
 
@@ -821,38 +934,20 @@ export async function guardarPuntuacionTrivia(req, res) {
   const client = await pool.connect();
   try {
     const usuarioId = req.usuario.id;
-    const { sesionId, moduloId, respuestas } = req.body;
-    const preguntaIds = respuestas.map((r) => r.pregunta_id);
+    const { sesionId, moduloId } = req.body;
 
     await client.query('BEGIN');
 
-    // 1. Bloquear y verificar la sesión de Trivia (FOR UPDATE evita envíos concurrentes duplicados)
-    const resSesion = await client.query(
-      `SELECT id, usuario_id, modulo_id, pregunta_ids, iniciada_en, finalizada_en,
-              EXTRACT(EPOCH FROM (NOW() - iniciada_en))::float AS transcurrido_segundos
-       FROM trivia_sesiones
-       WHERE id = $1
-       FOR UPDATE`,
-      [sesionId]
-    );
-
-    if (resSesion.rowCount === 0 || Number(resSesion.rows[0].usuario_id) !== Number(usuarioId)) {
+    // 1. Bloquear y validar la sesión (FOR UPDATE evita envíos concurrentes duplicados)
+    const { sesion, error } = await bloquearSesionTrivia(client, sesionId, usuarioId);
+    if (error) {
       await client.query('ROLLBACK');
-      return res.status(404).json({
-        mensaje: 'La sesión de trivia no existe o no pertenece a tu cuenta.',
-        error: 'Sesión de trivia no encontrada.',
-      });
+      const cuerpo =
+        error.status === 409
+          ? { mensaje: 'Esta partida de trivia ya ha sido enviada anteriormente.', error: 'Envío duplicado de partida.' }
+          : error.cuerpo;
+      return res.status(error.status).json(cuerpo);
     }
-
-    const sesion = resSesion.rows[0];
-    if (sesion.finalizada_en) {
-      await client.query('ROLLBACK');
-      return res.status(409).json({
-        mensaje: 'Esta partida de trivia ya ha sido enviada anteriormente.',
-        error: 'Envío duplicado de partida.',
-      });
-    }
-
     if (sesion.modulo_id !== moduloId) {
       await client.query('ROLLBACK');
       return res.status(400).json({
@@ -860,50 +955,22 @@ export async function guardarPuntuacionTrivia(req, res) {
         error: 'Módulo no coincide con la sesión.',
       });
     }
-
-    const idsRepartidos = Array.isArray(sesion.pregunta_ids) ? sesion.pregunta_ids : [];
-    const setRepartidos = new Set(idsRepartidos);
-    const fueraDeSesion = preguntaIds.filter((id) => !setRepartidos.has(id));
-    if (fueraDeSesion.length > 0) {
-      await client.query('ROLLBACK');
-      return res.status(400).json({
-        mensaje: 'Se han enviado preguntas que no pertenecen a esta partida de trivia.',
-        error: `Preguntas fuera de la sesión: ${fueraDeSesion.join(', ')}`,
-      });
-    }
-
     const transcurridoReal = Math.max(0, Number(sesion.transcurrido_segundos) || 0);
-    const maxDuracion = idsRepartidos.length * TRIVIA.segundosPorPregunta + TRIVIA.margenCaducidadSegundos;
-    if (transcurridoReal > maxDuracion) {
-      await client.query('ROLLBACK');
-      return res.status(400).json({
-        mensaje: 'La partida de trivia ha caducado por exceso de tiempo.',
-        error: 'Sesión de trivia caducada.',
-      });
-    }
 
-    // 2. Validar tiempos reales contra el reloj del servidor (evita envíos con tiempo 0 o automatizados)
-    const esRespondida = (item) =>
-      (item.opcion_id !== null && item.opcion_id !== undefined) ||
-      (item.opcion_texto !== null && item.opcion_texto !== undefined) ||
-      (item.opcion_indice !== null && item.opcion_indice !== undefined);
-
-    const numRespondidas = respuestas.filter(esRespondida).length;
-    const minTranscurrido = numRespondidas * TRIVIA.minSegundosRealesPorRespuesta;
-    if (numRespondidas > 0 && transcurridoReal < minTranscurrido) {
-      await client.query('ROLLBACK');
-      return res.status(400).json({
-        mensaje: 'La partida se ha enviado demasiado rápido para ser válida.',
-        error: 'Tiempo total de partida imposible.',
-      });
-    }
+    // 2. La partida se puntúa SOLO con lo que el servidor guardó en /trivia/:id/comprobar.
+    //    Lo que el navegador mande en "respuestas" se ignora. Las preguntas sin responder cuentan como agotadas.
+    const idsRepartidos = sesion.pregunta_ids;
+    const preguntaIds = idsRepartidos;
+    const guardadas = new Map(sesion.respuestas.map((r) => [r.pregunta_id, r]));
+    const respuestas = idsRepartidos.map(
+      (id) => guardadas.get(id) ?? { pregunta_id: id, opcion_id: null, tiempo_segundos: TRIVIA.segundosPorPregunta }
+    );
 
     // 3. Cargar las preguntas y sus opciones reales desde PostgreSQL (sin confiar en el cliente)
     const resPreguntas = await client.query(
       `SELECT id, modulo_id, certificacion_id, dificultad, explicacion
        FROM preguntas
        WHERE id = ANY($1::varchar[])
-         AND activa = TRUE
          AND (modulo_id = $2 OR certificacion_id = $2)`,
       [preguntaIds, moduloId]
     );
@@ -948,21 +1015,13 @@ export async function guardarPuntuacionTrivia(req, res) {
       const opciones = opcionesPorPregunta.get(item.pregunta_id) ?? [];
       const opcionCorrecta = opciones.find((o) => o.es_correcta) ?? null;
 
-      let opcionElegida = null;
-      if (item.opcion_id !== null && item.opcion_id !== undefined) {
-        opcionElegida = opciones.find((o) => Number(o.id) === Number(item.opcion_id)) ?? null;
-      } else if (item.opcion_texto !== null && item.opcion_texto !== undefined) {
-        opcionElegida = opciones.find((o) => o.texto === item.opcion_texto) ?? null;
-      } else if (item.opcion_indice !== null && item.opcion_indice !== undefined) {
-        opcionElegida = opciones[item.opcion_indice] ?? null;
-      }
-
+      const opcionElegida =
+        item.opcion_id !== null && item.opcion_id !== undefined
+          ? opciones.find((o) => Number(o.id) === Number(item.opcion_id)) ?? null
+          : null;
       const esCorrecta = Boolean(opcionElegida?.es_correcta);
-      const respondida = esRespondida(item);
-      const tiempoDeclarado =
-        item.tiempo_segundos !== undefined ? Number(item.tiempo_segundos) : TRIVIA.segundosPorPregunta;
-      const tiempoUsado = respondida
-        ? Math.max(TRIVIA.minSegundosPorRespuesta, Math.min(TRIVIA.segundosPorPregunta, tiempoDeclarado))
+      const tiempoUsado = opcionElegida
+        ? Math.max(TRIVIA.minSegundosPorRespuesta, Math.min(TRIVIA.segundosPorPregunta, Number(item.tiempo_segundos)))
         : TRIVIA.segundosPorPregunta;
       const segundosRestantes = Math.max(0, TRIVIA.segundosPorPregunta - tiempoUsado);
       segundosAcumulados += tiempoUsado;
@@ -1058,15 +1117,14 @@ export async function guardarPuntuacionTrivia(req, res) {
       sumarPartida: true,
     });
 
-    const resPos = await client.query(
-      `SELECT posicion FROM (
-         SELECT usuario_id,
-                ROW_NUMBER() OVER (ORDER BY SUM(puntos_obtenidos) DESC, MAX(racha_max) DESC)::int AS posicion
-         FROM partidas
-         WHERE finalizada = TRUE
-         GROUP BY usuario_id
-       ) t WHERE usuario_id = $1`,
-      [usuarioId]
+    // Posición en el ranking global con la regla de «mejor partida por módulo»
+    const clasificacion = await calcularClasificacion({ tipo: 'global' }, (sql, params) => client.query(sql, params));
+    const posicionGlobal = clasificacion.findIndex((f) => Number(f.usuario_id) === Number(usuarioId)) + 1 || null;
+    const mejorAnterior = await client.query(
+      `SELECT COALESCE(MAX(puntos_obtenidos), 0)::int AS mejor
+       FROM partidas
+       WHERE usuario_id = $1 AND modulo_id = $2 AND modo = 'trivia' AND finalizada = TRUE AND id <> $3`,
+      [usuarioId, moduloId, partidaId]
     );
 
     await client.query('COMMIT');
@@ -1085,7 +1143,10 @@ export async function guardarPuntuacionTrivia(req, res) {
 
     return res.status(201).json({
       partida,
-      posicionGlobal: resPos.rows[0]?.posicion ?? 1,
+      posicionGlobal,
+      // Si esta partida supera tu mejor marca en el módulo, sube tu puntuación en el ranking.
+      mejorMarcaAnterior: mejorAnterior.rows[0].mejor,
+      nuevaMejorMarca: Number(fila.puntos_obtenidos) > mejorAnterior.rows[0].mejor,
       detalle,
     });
   } catch (err) {

@@ -40,7 +40,16 @@ export default function ResultadosTrivia({ modulo, resumen, onRepetir }) {
     setEnvio({ estado: 'enviando' });
     puntuacionesApi
       .enviarPartida(datosPartida, resumenLocal)
-      .then((r) => setEnvio({ estado: 'ok', posicion: r.posicionGlobal, partida: r.partida }))
+      .then((r) =>
+        setEnvio({
+          estado: 'ok',
+          posicion: r.posicionGlobal,
+          partida: r.partida,
+          detalle: Array.isArray(r.detalle) ? r.detalle : null,
+          nuevaMejor: r.nuevaMejorMarca,
+          mejorAnterior: r.mejorMarcaAnterior,
+        }),
+      )
       .catch((error) => setEnvio({ estado: 'error', error }));
   };
 
@@ -56,10 +65,27 @@ export default function ResultadosTrivia({ modulo, resumen, onRepetir }) {
 
   // Si el servidor ha guardado la partida, manda su cálculo (es el que cuenta para el ranking).
   const puntosConfirmados = envio.estado === 'ok' && Number.isFinite(envio.partida?.puntos) ? envio.partida.puntos : null;
-  const sumaBase = detalle.reduce((s, d) => s + d.base, 0);
-  const sumaRapidez = detalle.reduce((s, d) => s + d.rapidez, 0);
-  const extraRacha = puntos - sumaBase - sumaRapidez;
-  const respondidas = detalle.filter((d) => d.elegida !== null);
+  // El desglose usa también el cálculo del servidor (mide el tiempo con su reloj), para que cuadre con el total.
+  const filas = envio.detalle
+    ? detalle.map((d) => {
+        const s = envio.detalle.find((x) => String(x.pregunta_id) === String(d.pregunta.id));
+        if (!s) return d;
+        return {
+          ...d,
+          acierto: Boolean(s.es_correcta),
+          segundos: d.elegida === null ? d.segundos : Number(s.tiempo_segundos),
+          base: s.base,
+          rapidez: s.rapidez,
+          multiplicador: s.multiplicador,
+          total: s.total,
+        };
+      })
+    : detalle;
+  const puntosFinales = puntosConfirmados ?? puntos;
+  const sumaBase = filas.reduce((s, d) => s + d.base, 0);
+  const sumaRapidez = filas.reduce((s, d) => s + d.rapidez, 0);
+  const extraRacha = filas.reduce((s, d) => s + d.total, 0) - sumaBase - sumaRapidez;
+  const respondidas = filas.filter((d) => d.elegida !== null);
   const tiempoMedio = respondidas.length ? respondidas.reduce((s, d) => s + d.segundos, 0) / respondidas.length : 0;
 
   return (
@@ -68,7 +94,7 @@ export default function ResultadosTrivia({ modulo, resumen, onRepetir }) {
         <span className="pildora">Trivia · {modulo.nombre}</span>
         <h1 className="titulo-display titulo-display--md">{mensaje(aciertos, total)}</h1>
         <p className="resultados-trivia__total">
-          <span>{formatearPuntos(puntosConfirmados ?? puntos)}</span> puntos
+          <span>{formatearPuntos(puntosFinales)}</span> puntos
         </p>
         <dl className="resultados-trivia__datos">
           <div>
@@ -97,7 +123,13 @@ export default function ResultadosTrivia({ modulo, resumen, onRepetir }) {
             </p>
           ) : envio.estado === 'ok' ? (
             <p className="alerta alerta--ok" role="status">
-              Puntuación guardada.{envio.posicion ? ` Vas en la posición ${envio.posicion} del ranking global.` : ''}{' '}
+              Puntuación guardada.{' '}
+              {envio.nuevaMejor === false
+                ? `Tu mejor partida en ${modulo.nombre} sigue siendo de ${formatearPuntos(envio.mejorAnterior)} puntos: en el ranking cuenta la mejor de cada módulo.`
+                : envio.nuevaMejor && envio.mejorAnterior > 0
+                  ? `¡Nueva mejor marca en ${modulo.nombre}! (antes, ${formatearPuntos(envio.mejorAnterior)}).`
+                  : ''}
+              {envio.posicion ? ` Vas en la posición ${envio.posicion} del ranking global.` : ''}{' '}
               <Link to="/ranking" className="enlace">
                 Ver ranking
               </Link>
@@ -144,7 +176,7 @@ export default function ResultadosTrivia({ modulo, resumen, onRepetir }) {
         </div>
         <div className="desglose__total">
           <dt>Total</dt>
-          <dd>{formatearPuntos(puntos)}</dd>
+          <dd>{formatearPuntos(puntosFinales)}</dd>
         </div>
       </dl>
 
@@ -163,7 +195,7 @@ export default function ResultadosTrivia({ modulo, resumen, onRepetir }) {
             </tr>
           </thead>
           <tbody>
-            {detalle.map((d, i) => (
+            {filas.map((d, i) => (
               <tr key={d.pregunta.id} className={d.acierto ? '' : 'fila--fallo'}>
                 <td>
                   <span className={`marca ${d.acierto ? 'marca--ok' : 'marca--ko'}`} aria-label={d.acierto ? 'Acierto' : 'Fallo'}>

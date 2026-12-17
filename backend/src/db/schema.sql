@@ -196,3 +196,7 @@ CREATE TABLE IF NOT EXISTS trivia_sesiones (
     partida_id INT REFERENCES partidas(id) ON DELETE SET NULL
 );
 CREATE INDEX IF NOT EXISTS idx_trivia_sesiones_usuario_inicio ON trivia_sesiones(usuario_id, iniciada_en DESC);
+-- Respuestas guardadas por el servidor (una por pregunta, en orden) y momento en que se mostró la pregunta actual.
+ALTER TABLE trivia_sesiones ADD COLUMN IF NOT EXISTS respuestas JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE trivia_sesiones ADD COLUMN IF NOT EXISTS indice_mostrado INT;
+ALTER TABLE trivia_sesiones ADD COLUMN IF NOT EXISTS pregunta_mostrada_en TIMESTAMP;
