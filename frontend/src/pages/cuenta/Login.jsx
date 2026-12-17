@@ -23,15 +23,21 @@ export default function Login() {
   const [enviando, setEnviando] = useState(false);
   const alertaRef = useRef(null);
   // Aviso tras borrar la cuenta desde el perfil (se muestra una vez).
+  // Solo se lee aquí; la marca se quita en un efecto (en desarrollo, StrictMode ejecuta este cálculo dos veces).
   const [cuentaBorrada] = useState(() => {
     try {
-      const marca = sessionStorage.getItem('examendev:cuenta-borrada') === '1';
-      sessionStorage.removeItem('examendev:cuenta-borrada');
-      return marca || params.get('cuenta') === 'borrada';
+      return sessionStorage.getItem('examendev:cuenta-borrada') === '1' || params.get('cuenta') === 'borrada';
     } catch {
       return params.get('cuenta') === 'borrada';
     }
   });
+  useEffect(() => {
+    try {
+      sessionStorage.removeItem('examendev:cuenta-borrada');
+    } catch {
+      // sin almacenamiento de sesión
+    }
+  }, []);
 
   useEffect(() => {
     if (errorGeneral) alertaRef.current?.focus();
