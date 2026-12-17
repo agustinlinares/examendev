@@ -73,6 +73,17 @@ const mock = {
     guardarDb(db);
     return { ok: true };
   },
+
+  async eliminarCuenta(token) {
+    await esperar();
+    const db = leerDb();
+    const usuario = usuarioDeToken(db, token);
+    if (!usuario) throw new ApiError('La sesión ha caducado.', { status: 401 });
+    db.usuarios = db.usuarios.filter((u) => u.id !== usuario.id);
+    db.puntuaciones = db.puntuaciones.filter((p) => p.usuarioId !== usuario.id);
+    guardarDb(db);
+    return { ok: true, mensaje: 'Tu cuenta y todos tus datos asociados han sido eliminados.' };
+  },
 };
 
 // ---------- Implementación real (conectada siempre a PostgreSQL a través del backend) ----------
@@ -83,6 +94,7 @@ const real = {
   yo: () => http('/auth/yo'),
   solicitarRecuperacion: (datos) => http('/auth/recuperar', { metodo: 'POST', cuerpo: datos, conToken: false }),
   restablecer: (datos) => http('/auth/restablecer', { metodo: 'POST', cuerpo: datos, conToken: false }),
+  eliminarCuenta: () => http('/auth/me', { metodo: 'DELETE' }),
 };
 
 export const authApi = USAR_MOCK ? mock : real;

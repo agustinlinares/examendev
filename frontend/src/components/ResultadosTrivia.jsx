@@ -23,8 +23,9 @@ export default function ResultadosTrivia({ modulo, resumen, onRepetir }) {
   const [envio, setEnvio] = useState({ estado: 'inicial' });
   const enviadoRef = useRef(false);
 
-  // El servidor corrige y calcula los puntos: solo se envía qué opción se eligió y cuánto se tardó.
+  // El servidor valida la sesión, corrige y calcula los puntos: solo se envía sesionId, qué opción se eligió y cuánto se tardó.
   const datosPartida = {
+    ...(resumen.sesionId ? { sesionId: resumen.sesionId } : {}),
     moduloId: modulo.id,
     respuestas: detalle.map((d) => ({
       pregunta_id: d.pregunta.id,

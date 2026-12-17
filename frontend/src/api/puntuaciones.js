@@ -41,6 +41,13 @@ function calcularRanking(db, { tipo, moduloId, ciclo, limite = 50 }) {
 }
 
 const mock = {
+  // En modo demostración no hay servidor que reparta preguntas: Test.jsx usa el banco local.
+  async iniciarTrivia() {
+    return { sesionId: null, preguntas: null };
+  },
+  async comprobarRespuesta() {
+    return null;
+  },
   // En modo demostración no hay servidor que corrija: se guarda el resumen calculado en el navegador.
   async enviarPartida({ moduloId }, { puntos, aciertos, total, rachaMax, segundos } = {}) {
     await esperar();
@@ -61,7 +68,16 @@ const mock = {
 };
 
 const real = {
-  // Solo se envían las respuestas; el servidor ignora cualquier puntuación que mande el navegador.
+  // Inicia una sesión de Trivia controlada por el servidor (reparte preguntas sin respuestas y guarda la hora).
+  iniciarTrivia: ({ moduloId, tema = null, cantidad = 20 }) =>
+    http('/trivia/iniciar', {
+      metodo: 'POST',
+      cuerpo: { moduloId, ...(tema !== null && tema !== undefined ? { tema } : {}), cantidad },
+    }),
+  // Comprueba una respuesta individual durante la partida activa de Trivia.
+  comprobarRespuesta: (sesionId, datos) =>
+    http(`/trivia/${encodeURIComponent(sesionId)}/comprobar`, { metodo: 'POST', cuerpo: datos }),
+  // Solo se envían sesionId y las respuestas; el servidor valida la sesión y calcula la puntuación.
   enviarPartida: (datos) => http('/puntuaciones', { metodo: 'POST', cuerpo: datos }),
   ranking: ({ tipo, moduloId, ciclo, limite = 50 }) => {
     const q = new URLSearchParams({ tipo, limite: String(limite) });

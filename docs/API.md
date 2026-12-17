@@ -52,6 +52,7 @@ FilaRanking    = { posicion, usuario: UsuarioPublico, puntos, partidas, mejorRac
 | POST | `/auth/registro` | `{ nick, email, password }` | `201 { token, usuario: Usuario }` |
 | POST | `/auth/login` | `{ email, password }` | `200 { token, usuario: Usuario }` |
 | GET | `/auth/yo` | — (con token) | `200 Usuario` |
+| DELETE | `/auth/me` (alias `/auth/yo`) | — (con token) | `200 { ok: true, mensaje }` (borra cuenta y datos; `409` si es el último admin) |
 | POST | `/auth/recuperar` | `{ email }` | `200 { enviado: true }` |
 | POST | `/auth/restablecer` | `{ token, password }` | `200 { ok: true }` |
 
@@ -77,7 +78,9 @@ Los **logros** no los guarda el backend: el frontend los calcula a partir de `es
 
 | Método | Ruta | Cuerpo / query | Respuesta |
 |---|---|---|---|
-| POST | `/puntuaciones` | `{ moduloId, puntos, aciertos, total, rachaMax, segundos }` | `201 { partida: Partida, posicionGlobal }` |
+| POST | `/trivia/iniciar` | `{ moduloId, tema?, cantidad? }` (con token) | `201 { sesionId, moduloId, iniciadaEn, segundosPorPregunta, preguntas }` (sin respuestas; máx. 3/min) |
+| POST | `/trivia/:sesionId/comprobar` | `{ pregunta_id, opcion_id? \| opcion_texto? }` (con token) | `200 { pregunta_id, es_correcta, opcion_correcta_id, opcion_correcta_texto, explicacion, dificultad }` |
+| POST | `/puntuaciones` | `{ sesionId, moduloId, respuestas: [{ pregunta_id, opcion_texto \| opcion_id, tiempo_segundos }] }` (con token) | `201 { partida: Partida, posicionGlobal, detalle }` (`409` si la sesión ya se envió) |
 | GET | `/ranking` | `?tipo=global\|modulo\|semanal&moduloId=&ciclo=&limite=50` | `200 { filas: FilaRanking[], total, miPosicion: FilaRanking \| null }` |
 
 - `tipo=global`: suma de puntos de todas las partidas.

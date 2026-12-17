@@ -4,6 +4,7 @@ import {
   register,
   login,
   yo,
+  eliminarMiCuenta,
   solicitarRecuperacion,
   restablecerPassword,
 } from '../controllers/auth.controller.js';
@@ -47,6 +48,10 @@ router.post('/login', loginLimiter, validarBody(loginSchema), login);
 // GET /auth/yo y GET /auth/me
 router.get('/yo', verificarToken, yo);
 router.get('/me', verificarToken, yo);
+
+// DELETE /auth/yo y DELETE /auth/me -> Elimina la cuenta del propio usuario
+router.delete('/yo', verificarToken, eliminarMiCuenta);
+router.delete('/me', verificarToken, eliminarMiCuenta);
 
 // POST /auth/recuperar y POST /auth/restablecer
 router.post('/recuperar', recuperacionLimiter, validarBody(recuperarSchema), solicitarRecuperacion);

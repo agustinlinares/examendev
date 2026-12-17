@@ -183,3 +183,16 @@ CREATE TABLE IF NOT EXISTS auditoria_admin (
 );
 CREATE INDEX IF NOT EXISTS idx_auditoria_admin_created ON auditoria_admin(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_auditoria_admin_modulo ON auditoria_admin(modulo_id);
+
+-- 15. TABLA DE SESIONES DE TRIVIA CONTROLADAS POR EL SERVIDOR
+-- Guarda qué preguntas repartió el servidor, cuándo empezó la partida y evita envíos duplicados.
+CREATE TABLE IF NOT EXISTS trivia_sesiones (
+    id VARCHAR(64) PRIMARY KEY,
+    usuario_id INT NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+    modulo_id VARCHAR(50) NOT NULL REFERENCES modulos(id) ON DELETE CASCADE,
+    pregunta_ids JSONB NOT NULL,
+    iniciada_en TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    finalizada_en TIMESTAMP,
+    partida_id INT REFERENCES partidas(id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_trivia_sesiones_usuario_inicio ON trivia_sesiones(usuario_id, iniciada_en DESC);

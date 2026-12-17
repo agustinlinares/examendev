@@ -8,7 +8,7 @@
     "start": "node src/index.js",
     "seed": "node src/db/seed.js",
     "generate-sql": "node src/db/generate-sql.js",
-    "test": "node src/tests/permisos.test.mjs && node src/tests/revision.test.mjs"
+    "test": "node src/tests/permisos.test.mjs && node src/tests/revision.test.mjs && node src/tests/trivia-y-cuenta.test.mjs"
   },
   "dependencies": {
     "bcrypt": "^6.0.0",

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import TextoCodigo from './TextoCodigo.jsx';
 import BloqueRetoCodigo from './BloqueRetoCodigo.jsx';
+import { puntuacionesApi } from '../api/puntuaciones.js';
 import { TRIVIA, calcularPuntos, formatearPuntos, multiplicadorDeRacha } from '../utils/puntos.js';
 
 const LETRAS = ['A', 'B', 'C', 'D'];
@@ -26,10 +27,12 @@ function useContador(objetivo, duracion = 500) {
   return valor;
 }
 
-export default function Trivia({ preguntas, modulo, onTerminar }) {
+export default function Trivia({ preguntas, modulo, sesionId = null, onTerminar }) {
   const [indice, setIndice] = useState(0);
   const [elegida, setElegida] = useState(null);
   const [respondida, setRespondida] = useState(false);
+  const [comprobando, setComprobando] = useState(false);
+  const [correccion, setCorreccion] = useState(null); // { correctaIdx, explicacion } cuando corrige el servidor
   const [restante, setRestante] = useState(LIMITE_MS);
   const [puntos, setPuntos] = useState(0);
   const [racha, setRacha] = useState(0);
@@ -41,32 +44,65 @@ export default function Trivia({ preguntas, modulo, onTerminar }) {
   const siguienteRef = useRef(null);
 
   const pregunta = preguntas[indice];
+  const correctaIdx = correccion ? correccion.correctaIdx : pregunta.correcta;
+  const explicacionActual = correccion ? correccion.explicacion : pregunta.explicacion;
   const esUltima = indice === preguntas.length - 1;
   const puntosVisibles = useContador(puntos);
 
   const responder = useCallback(
-    (opcion) => {
-      if (respondida) return;
+    async (opcion) => {
+      if (respondida || comprobando) return;
       const usadoMs = Math.min(LIMITE_MS, performance.now() - inicioRef.current);
       const segundosRestantes = Math.max(0, (LIMITE_MS - usadoMs) / 1000);
-      const acierto = opcion !== null && opcion === pregunta.correcta;
+      setElegida(opcion);
+      setRestante(LIMITE_MS - usadoMs);
+
+      let acierto = false;
+      let preguntaCorregida = pregunta;
+
+      if (sesionId) {
+        setComprobando(true);
+        try {
+          const res = await puntuacionesApi.comprobarRespuesta(sesionId, {
+            pregunta_id: pregunta.id,
+            opcion_texto: opcion !== null ? pregunta.opciones[opcion] : null,
+          });
+          const idxCorrecta = res?.opcion_correcta_texto ? pregunta.opciones.indexOf(res.opcion_correcta_texto) : -1;
+          acierto = Boolean(res?.es_correcta);
+          setCorreccion({ correctaIdx: idxCorrecta, explicacion: res?.explicacion ?? '' });
+          preguntaCorregida = {
+            ...pregunta,
+            correcta: idxCorrecta >= 0 ? idxCorrecta : 0,
+            explicacion: res?.explicacion ?? '',
+          };
+        } catch {
+          acierto = false;
+          setCorreccion({ correctaIdx: -1, explicacion: '' });
+        } finally {
+          setComprobando(false);
+        }
+      } else {
+        acierto = opcion !== null && opcion === pregunta.correcta;
+      }
+
       const nuevaRacha = acierto ? racha + 1 : 0;
       const p = calcularPuntos({ acierto, segundosRestantes, racha: nuevaRacha, dificultad: pregunta.dificultad });
-      setElegida(opcion);
       setRespondida(true);
-      setRestante(LIMITE_MS - usadoMs);
       setRacha(nuevaRacha);
       setRachaMax((m) => Math.max(m, nuevaRacha));
       setPuntos((t) => t + p.total);
       setUltimo({ ...p, acierto, clave: indice, agotado: opcion === null });
-      setDetalle((d) => [...d, { pregunta, elegida: opcion, acierto, segundos: Math.round(usadoMs / 100) / 10, racha: nuevaRacha, ...p }]);
+      setDetalle((d) => [
+        ...d,
+        { pregunta: preguntaCorregida, elegida: opcion, acierto, segundos: Math.round(usadoMs / 100) / 10, racha: nuevaRacha, ...p },
+      ]);
     },
-    [respondida, pregunta, racha, indice],
+    [respondida, comprobando, sesionId, pregunta, racha, indice],
   );
 
   // Temporizador de la pregunta actual.
   useEffect(() => {
-    if (respondida) return undefined;
+    if (respondida || comprobando) return undefined;
     inicioRef.current = performance.now();
     setRestante(LIMITE_MS);
     const id = setInterval(() => {
@@ -93,6 +129,7 @@ export default function Trivia({ preguntas, modulo, onTerminar }) {
     if (esUltima) {
       const aciertos = detalle.filter((d) => d.acierto).length;
       onTerminar({
+        sesionId,
         detalle,
         puntos,
         aciertos,
@@ -104,8 +141,9 @@ export default function Trivia({ preguntas, modulo, onTerminar }) {
     }
     setIndice((i) => i + 1);
     setElegida(null);
+    setCorreccion(null);
     setRespondida(false);
-  }, [respondida, esUltima, detalle, puntos, preguntas.length, rachaMax, onTerminar]);
+  }, [respondida, esUltima, sesionId, detalle, puntos, preguntas.length, rachaMax, onTerminar]);
 
   // Atajos: 1-4 / A-D para responder.
   useEffect(() => {
@@ -172,19 +210,19 @@ export default function Trivia({ preguntas, modulo, onTerminar }) {
         pregunta={pregunta}
         opcionElegida={elegida !== null ? pregunta.opciones[elegida] : null}
         corregida={respondida}
-        esCorrecta={respondida && elegida === pregunta.correcta}
+        esCorrecta={respondida && elegida === correctaIdx}
       />
 
       <div className="opciones trivia__opciones" role="group" aria-label="Opciones de respuesta">
         {pregunta.opciones.map((opcion, i) => {
           let estado = '';
           if (respondida) {
-            if (i === pregunta.correcta) estado = 'opcion--correcta';
+            if (i === correctaIdx) estado = 'opcion--correcta';
             else if (i === elegida) estado = 'opcion--incorrecta trivia__opcion--error';
             else estado = 'opcion--atenuada';
           }
           return (
-            <button key={i} type="button" className={`opcion trivia__opcion ${estado}`} onClick={() => responder(i)} disabled={respondida}>
+            <button key={i} type="button" className={`opcion trivia__opcion ${estado}`} onClick={() => responder(i)} disabled={respondida || comprobando}>
               <span className="opcion__letra" aria-hidden="true">
                 {LETRAS[i]}
               </span>
@@ -215,7 +253,12 @@ export default function Trivia({ preguntas, modulo, onTerminar }) {
               <>
                 <strong>{ultimo.agotado ? '¡Se acabó el tiempo!' : 'Incorrecto'}</strong>
                 <span className="trivia__calculo">
-                  La correcta era <TextoCodigo texto={pregunta.opciones[pregunta.correcta]} />. La racha vuelve a 0.
+                  {correctaIdx >= 0 && pregunta.opciones[correctaIdx] ? (
+                    <>
+                      La correcta era <TextoCodigo texto={pregunta.opciones[correctaIdx]} />.{' '}
+                    </>
+                  ) : null}
+                  La racha vuelve a 0.
                 </span>
               </>
             )}
@@ -226,7 +269,7 @@ export default function Trivia({ preguntas, modulo, onTerminar }) {
       {respondida && (
         <div className="trivia__pie">
           <p className="trivia__explicacion">
-            <TextoCodigo texto={pregunta.explicacion} />
+            <TextoCodigo texto={explicacionActual} />
           </p>
           <button type="button" ref={siguienteRef} className="btn btn--acento btn--lg" onClick={siguiente}>
             {esUltima ? 'Ver resultados' : 'Siguiente pregunta'}

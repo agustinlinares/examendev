@@ -8,7 +8,7 @@ import {
   comprobarPregunta,
   getCatalogoCompleto,
 } from '../controllers/catalogo.controller.js';
-import { tokenOpcional } from '../middlewares/auth.middleware.js';
+import { tokenOpcional, verificarToken } from '../middlewares/auth.middleware.js';
 import { validarBody, validarQuery } from '../middlewares/validate.middleware.js';
 import {
   filtroModulosSchema,
@@ -33,8 +33,8 @@ router.get('/temas', getTemas);
 // GET /preguntas -> Preguntas activas barajadas (en trivia sin respuesta correcta ni explicación)
 router.get('/preguntas', tokenOpcional, validarQuery(pedirPreguntasSchema), getPreguntas);
 
-// POST /preguntas/:id/comprobar -> Comprueba una respuesta individual en el servidor
-router.post('/preguntas/:id/comprobar', validarBody(comprobarPreguntaSchema), comprobarPregunta);
+// POST /preguntas/:id/comprobar -> Comprueba una respuesta individual en el servidor (requiere sesión)
+router.post('/preguntas/:id/comprobar', verificarToken, validarBody(comprobarPreguntaSchema), comprobarPregunta);
 
 // GET /catalogo-completo -> Metadatos de ciclos y módulos (sin preguntas ni respuestas)
 router.get('/catalogo-completo', getCatalogoCompleto);

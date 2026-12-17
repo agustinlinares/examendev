@@ -272,3 +272,40 @@ export async function restablecerPassword(req, res) {
     });
   }
 }
+
+// DELETE /auth/me (y DELETE /auth/yo) -> Elimina la cuenta del usuario autenticado y todos sus datos.
+export async function eliminarMiCuenta(req, res) {
+  try {
+    const usuarioId = req.usuario.id;
+
+    const resUser = await query('SELECT id, rol FROM usuarios WHERE id = $1', [usuarioId]);
+    if (resUser.rowCount === 0) {
+      return res.status(404).json({
+        mensaje: 'La cuenta no existe.',
+        error: 'Usuario no encontrado.',
+      });
+    }
+
+    if (resUser.rows[0].rol === 'admin') {
+      const resAdmins = await query("SELECT COUNT(*)::int AS total FROM usuarios WHERE rol = 'admin'");
+      if ((resAdmins.rows[0]?.total ?? 0) <= 1) {
+        return res.status(409).json({
+          mensaje: 'No puedes eliminar tu cuenta porque eres el único administrador.',
+          error: 'No se puede eliminar el último administrador.',
+        });
+      }
+    }
+
+    await query('DELETE FROM usuarios WHERE id = $1', [usuarioId]);
+    return res.json({
+      ok: true,
+      mensaje: 'Tu cuenta y todos tus datos asociados han sido eliminados.',
+    });
+  } catch (err) {
+    console.error('Error en eliminarMiCuenta:', err);
+    return res.status(500).json({
+      mensaje: 'Error interno al eliminar la cuenta.',
+      error: 'Error interno al eliminar la cuenta.',
+    });
+  }
+}

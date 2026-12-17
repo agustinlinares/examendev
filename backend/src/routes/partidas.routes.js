@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import rateLimit from 'express-rate-limit';
 import {
   crearPartida,
   enviarRespuesta,
@@ -8,6 +9,8 @@ import {
   guardarIntentoCompleto,
   getProgresoUsuario,
   reiniciarProgresoUsuario,
+  iniciarPartidaTrivia,
+  comprobarRespuestaTrivia,
   guardarPuntuacionTrivia,
 } from '../controllers/partidas.controller.js';
 import { verificarToken } from '../middlewares/auth.middleware.js';
@@ -16,13 +19,33 @@ import {
   crearPartidaSchema,
   enviarRespuestaSchema,
   finalizarPartidaSchema,
+  iniciarTriviaSchema,
+  comprobarTriviaRespuestaSchema,
   puntuacionTriviaSchema,
 } from '../schemas/partida.schema.js';
 
 const router = Router();
 
-// POST /puntuaciones -> Guarda la puntuación de una partida de Trivia (docs/API.md)
-router.post('/puntuaciones', verificarToken, validarBody(puntuacionTriviaSchema), guardarPuntuacionTrivia);
+// Límite adicional por IP para endpoints de Trivia (además del límite por usuario en BD)
+const triviaLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 20,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: {
+    mensaje: 'Demasiadas peticiones de trivia seguidas. Espera un minuto antes de volver a intentarlo.',
+    error: 'Límite de peticiones de trivia superado.',
+  },
+});
+
+// POST /trivia/iniciar -> Inicia una sesión de Trivia controlada por el servidor y reparte preguntas sin respuestas
+router.post('/trivia/iniciar', verificarToken, triviaLimiter, validarBody(iniciarTriviaSchema), iniciarPartidaTrivia);
+
+// POST /trivia/:sesionId/comprobar -> Comprueba una respuesta en vivo para una sesión activa de Trivia
+router.post('/trivia/:sesionId/comprobar', verificarToken, validarBody(comprobarTriviaRespuestaSchema), comprobarRespuestaTrivia);
+
+// POST /puntuaciones -> Valida la sesión de Trivia, corrige en el servidor y guarda la puntuación (un solo envío)
+router.post('/puntuaciones', verificarToken, triviaLimiter, validarBody(puntuacionTriviaSchema), guardarPuntuacionTrivia);
 
 // GET /progreso -> Carga el historial de intentos y fallos desde PostgreSQL
 router.get('/progreso', verificarToken, getProgresoUsuario);

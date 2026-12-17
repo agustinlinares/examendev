@@ -11,6 +11,7 @@ import { getModulo } from '../data/modulos.js';
 import { useCatalogo } from '../context/CatalogoContext.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useProgress } from '../context/ProgressContext.jsx';
+import { puntuacionesApi } from '../api/puntuaciones.js';
 import { corregir, crearTest } from '../utils/quiz.js';
 import { TRIVIA } from '../utils/puntos.js';
 import { MINUTOS_SIMULACRO, PREGUNTAS_POR_EXAMEN } from '../config.js';
@@ -105,6 +106,8 @@ function TestConPreguntas({ modulo }) {
   );
   const [fin, setFin] = useState(null);
   const [verErrores, setVerErrores] = useState(false);
+  const [iniciandoTrivia, setIniciandoTrivia] = useState(false);
+  const [errorTrivia, setErrorTrivia] = useState(null);
 
   // Avisa antes de cerrar la pestaña con un test a medias.
   useEffect(() => {
@@ -120,9 +123,31 @@ function TestConPreguntas({ modulo }) {
   const iniciar = useCallback((modoTest, lista, n) => {
     setFin(null);
     setVerErrores(false);
+    setErrorTrivia(null);
     setTest({ modo: modoTest, preguntas: crearTest(lista, n ?? lista.length), clave: Date.now() });
     window.scrollTo({ top: 0, behavior: 'instant' });
   }, []);
+
+  // Inicia una sesión de Trivia controlada por el servidor (reparte preguntas sin respuestas y guarda la hora).
+  const iniciarTrivia = useCallback(
+    async (cantidad) => {
+      setFin(null);
+      setVerErrores(false);
+      setErrorTrivia(null);
+      setIniciandoTrivia(true);
+      try {
+        const sesion = await puntuacionesApi.iniciarTrivia({ moduloId, tema, cantidad });
+        const preguntas = sesion?.preguntas?.length ? sesion.preguntas : crearTest(banco, cantidad);
+        setTest({ modo: 'trivia', sesionId: sesion?.sesionId ?? null, preguntas, clave: Date.now() });
+        window.scrollTo({ top: 0, behavior: 'instant' });
+      } catch (err) {
+        setErrorTrivia(err);
+      } finally {
+        setIniciandoTrivia(false);
+      }
+    },
+    [moduloId, tema, banco],
+  );
 
   const terminar = useCallback(
     (respuestas, segundos) => {
@@ -137,13 +162,14 @@ function TestConPreguntas({ modulo }) {
   // La trivia también cuenta para el progreso y los fallos.
   const terminarTrivia = useCallback(
     (resumen) => {
+      const preguntasCorregidas = resumen.detalle.map((d) => d.pregunta);
       const respuestas = resumen.detalle.map((d) => d.elegida);
-      const resultado = corregir(test.preguntas, respuestas);
-      registrarIntento({ moduloId, modo: 'trivia', preguntas: test.preguntas, respuestas, resultado, segundos: resumen.segundos });
+      const resultado = corregir(preguntasCorregidas, respuestas);
+      registrarIntento({ moduloId, modo: 'trivia', preguntas: preguntasCorregidas, respuestas, resultado, segundos: resumen.segundos });
       setFin({ trivia: resumen });
       window.scrollTo({ top: 0, behavior: 'instant' });
     },
-    [test, moduloId, registrarIntento],
+    [moduloId, registrarIntento],
   );
 
   // El modo trivia requiere que el usuario esté autenticado.
@@ -168,7 +194,7 @@ function TestConPreguntas({ modulo }) {
   };
 
   if (test && fin?.trivia) {
-    return <ResultadosTrivia modulo={modulo} resumen={fin.trivia} onRepetir={() => iniciar('trivia', banco, TRIVIA.preguntas)} />;
+    return <ResultadosTrivia modulo={modulo} resumen={fin.trivia} onRepetir={() => iniciarTrivia(Math.min(TRIVIA.preguntas, banco.length))} />;
   }
 
   if (test && fin) {
@@ -190,7 +216,7 @@ function TestConPreguntas({ modulo }) {
   }
 
   if (test?.modo === 'trivia') {
-    return <Trivia key={test.clave} preguntas={test.preguntas} modulo={modulo} onTerminar={terminarTrivia} />;
+    return <Trivia key={test.clave} preguntas={test.preguntas} modulo={modulo} sesionId={test.sesionId ?? null} onTerminar={terminarTrivia} />;
   }
 
   if (test) {
@@ -221,6 +247,8 @@ function TestConPreguntas({ modulo }) {
     if (modo === 'repaso') {
       setVerErrores(true);
       window.scrollTo({ top: 0, behavior: 'instant' });
+    } else if (modo === 'trivia') {
+      iniciarTrivia(cantidadEfectiva);
     } else {
       iniciar(modo, banco, cantidadEfectiva);
     }
@@ -314,10 +342,23 @@ function TestConPreguntas({ modulo }) {
               ? `${tema === null ? 'Las' : 'Todas las'} ${banco.length} preguntas${tema === null ? ' del módulo' : ' del tema'} en orden aleatorio, con las opciones barajadas.`
               : `${cantidadEfectiva} preguntas al azar de un banco de ${banco.length}, con las opciones barajadas.`}
         </p>
-        <button type="button" className={`btn btn--lg ${modo === 'trivia' ? 'btn--acento' : 'btn--primario'}`} onClick={empezar} disabled={!banco.length}>
-          {modo === 'repaso' ? 'Repaso de errores' : modo === 'trivia' ? (usuario ? 'Jugar trivia' : 'Iniciar sesión para jugar trivia') : 'Empezar test'}
+        <button type="button" className={`btn btn--lg ${modo === 'trivia' ? 'btn--acento' : 'btn--primario'}`} onClick={empezar} disabled={!banco.length || iniciandoTrivia} aria-busy={iniciandoTrivia}>
+          {modo === 'repaso'
+            ? 'Repaso de errores'
+            : modo === 'trivia'
+              ? iniciandoTrivia
+                ? 'Preparando trivia…'
+                : usuario
+                  ? 'Jugar trivia'
+                  : 'Iniciar sesión para jugar trivia'
+              : 'Empezar test'}
         </button>
       </div>
+      {errorTrivia && (
+        <p className="alerta alerta--error" role="alert">
+          No se ha podido iniciar la trivia: {errorTrivia.message}
+        </p>
+      )}
     </section>
   );
 }
