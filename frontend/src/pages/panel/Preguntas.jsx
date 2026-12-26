@@ -177,7 +177,9 @@ export default function Preguntas() {
     }
   };
 
-  const hayFiltros = origen || tema || activa !== 'todas' || q;
+  // Con un único módulo asignado, el módulo no es un filtro que se pueda quitar.
+  const moduloFijo = !esAdmin && catalogo.datos?.modulos.length === 1 && catalogo.datos.certificaciones.length === 0;
+  const hayFiltros = (origen && !moduloFijo) || tema || activa !== 'todas' || q;
 
   return (
     <div className="panel-seccion">

@@ -100,6 +100,12 @@ export default function Trivia({ preguntas, modulo, sesionId = null, onTerminar 
     [respondida, comprobando, sesionId, pregunta, racha, indice],
   );
 
+  // Avisa al servidor de qué pregunta se enseña: él mide el tiempo de respuesta con su propio reloj.
+  useEffect(() => {
+    if (sesionId) puntuacionesApi.mostrarPregunta(sesionId, pregunta.id).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sesionId, indice]);
+
   // Temporizador de la pregunta actual.
   useEffect(() => {
     if (respondida || comprobando) return undefined;

@@ -84,7 +84,9 @@ export default function Ranking() {
       <h1 className="titulo-display titulo-display--md">
         Los que más <span className="destacado">puntúan</span>
       </h1>
-      <p className="lead">Puntos conseguidos en el modo trivia. Cuanto más rápido y más racha, más sumas.</p>
+      <p className="lead">
+        Puntos del modo trivia. En cada módulo cuenta tu <strong>mejor partida</strong>: jugar más no suma, jugar mejor sí.
+      </p>
 
       {params.get('guardada') && (
         <p className="alerta alerta--ok" role="status">
@@ -148,10 +150,10 @@ export default function Ranking() {
 
       <div id="panel-ranking" role="tabpanel" aria-labelledby={`pestana-${tipo}`} className="ranking__panel">
         <p className="ranking__descripcion texto-suave">
-          {tipo === 'global' && `Puntos totales de todas las partidas${ciclo ? ` de ${ciclo}` : ''}.`}
-          {tipo === 'modulo' && `Puntos totales en ${modulo?.nombre}.`}
+          {tipo === 'global' && `Suma de tu mejor partida en cada módulo${ciclo ? ` de ${ciclo}` : ''}.`}
+          {tipo === 'modulo' && `Tu mejor partida en ${modulo?.nombre}.`}
           {tipo === 'semanal' &&
-            `Puntos desde el lunes ${inicioDeSemana().toLocaleDateString('es-ES', { day: 'numeric', month: 'long' })}${ciclo ? ` en ${ciclo}` : ''}. Se reinicia cada semana.`}
+            `Suma de tu mejor partida en cada módulo desde el lunes ${inicioDeSemana().toLocaleDateString('es-ES', { day: 'numeric', month: 'long' })}${ciclo ? ` en ${ciclo}` : ''}. Se reinicia cada semana.`}
         </p>
 
         {cargando ? (
