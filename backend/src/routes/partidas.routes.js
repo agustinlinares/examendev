@@ -18,6 +18,7 @@ import { verificarToken } from '../middlewares/auth.middleware.js';
 import { validarBody } from '../middlewares/validate.middleware.js';
 import {
   crearPartidaSchema,
+  guardarIntentoSchema,
   enviarRespuestaSchema,
   finalizarPartidaSchema,
   iniciarTriviaSchema,
@@ -56,7 +57,7 @@ router.post('/puntuaciones', verificarToken, triviaLimiter, validarBody(puntuaci
 router.get('/progreso', verificarToken, getProgresoUsuario);
 
 // POST /progreso/intento -> Guarda un intento de test completo en PostgreSQL
-router.post('/progreso/intento', verificarToken, guardarIntentoCompleto);
+router.post('/progreso/intento', verificarToken, validarBody(guardarIntentoSchema), guardarIntentoCompleto);
 
 // DELETE /progreso -> Reinicia el progreso del usuario en PostgreSQL
 router.delete('/progreso', verificarToken, reiniciarProgresoUsuario);

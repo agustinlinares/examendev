@@ -126,8 +126,18 @@ async function run() {
     });
     assert.equal(repetida.status, 409, 'Responder dos veces la misma pregunta debe dar 409');
 
-    // [3e] Al cerrar la partida, lo que mande el navegador se ignora: las 2 preguntas sin responder
-    //      cuentan como agotadas aunque el cliente diga que las acertó en 0 segundos.
+    // [3g] Si el navegador no avisa con /mostrar, el tiempo se cuenta desde la respuesta anterior
+    //      (respondida_en en UTC): no debe salir fuera de tiempo por la zona horaria de PostgreSQL.
+    const sinMostrar = await api('POST', `/trivia/${sesionId}/comprobar`, {
+      token,
+      body: { pregunta_id: preguntas[1].id, opcion_texto: await textoIncorrecto(preguntas[1].id) },
+    });
+    assert.equal(sinMostrar.status, 200, `Comprobar sin /mostrar falló: ${JSON.stringify(sinMostrar.data)}`);
+    assert.equal(sinMostrar.data.fuera_de_tiempo, false, `Sin /mostrar no debe contar como fuera de tiempo (${sinMostrar.data.tiempo_segundos} s)`);
+    assert.ok(sinMostrar.data.tiempo_segundos < 10, `Tiempo desde la respuesta anterior (${sinMostrar.data.tiempo_segundos} s)`);
+
+    // [3e] Al cerrar la partida, lo que mande el navegador se ignora: la pregunta sin responder
+    //      cuenta como agotada aunque el cliente diga que las acertó todas en 0 segundos.
     const respuestasFalsas = [];
     for (const p of preguntas) {
       respuestasFalsas.push({ pregunta_id: p.id, opcion_texto: await textoCorrecto(p.id), tiempo_segundos: 0 });
@@ -142,7 +152,7 @@ async function run() {
     // [3f] Reenvío de la misma sesionId -> 409
     const duplicado = await api('POST', '/puntuaciones', { token, body: { sesionId, moduloId } });
     assert.equal(duplicado.status, 409, 'Un segundo envío de la misma partida debe devolver 409');
-    console.log('✔ [3] Trivia: respuestas en orden y una sola vez, tiempo medido por el servidor y sin reenvíos (409)');
+    console.log('✔ [3] Trivia: respuestas en orden y una sola vez, tiempo medido por el servidor (también sin /mostrar) y sin reenvíos (409)');
 
     // [4] Ranking: cada módulo cuenta solo la mejor partida (jugar una peor no suma)
     const inicio2 = await api('POST', '/trivia/iniciar', { token, body: { moduloId, cantidad: 2 } });
@@ -167,6 +177,27 @@ async function run() {
     const inicio4 = await api('POST', '/trivia/iniciar', { token, body: { moduloId, cantidad: 2 } });
     assert.equal(inicio4.status, 429, `4ª partida en el mismo minuto debe devolver 429 (devolvió ${inicio4.status})`);
     console.log('✔ [5] POST /trivia/iniciar limita a 3 partidas por minuto por usuario (429)');
+
+    // [7] Las rutas de estudio no admiten partidas de trivia (el ranking solo cuenta las de /puntuaciones)
+    const preguntaEstudio = { id: preguntas[0].id, opciones: preguntas[0].opciones, correcta: 0 };
+    const intentoTrivia = await api('POST', '/progreso/intento', {
+      token,
+      body: { moduloId, modo: 'trivia', preguntas: [preguntaEstudio], respuestas: [0], segundos: 5 },
+    });
+    assert.equal(intentoTrivia.status, 400, `POST /progreso/intento con modo trivia debe dar 400 (devolvió ${intentoTrivia.status})`);
+    const partidaTrivia = await api('POST', '/partidas', { token, body: { modulo_id: moduloId, modo: 'trivia' } });
+    assert.equal(partidaTrivia.status, 400, `POST /partidas con modo trivia debe dar 400 (devolvió ${partidaTrivia.status})`);
+    const demasiadas = await api('POST', '/progreso/intento', {
+      token,
+      body: { moduloId, modo: 'practica', preguntas: Array(201).fill(preguntaEstudio), respuestas: Array(201).fill(0), segundos: 5 },
+    });
+    assert.equal(demasiadas.status, 400, 'POST /progreso/intento con más de 200 preguntas debe dar 400');
+    const intentoPractica = await api('POST', '/progreso/intento', {
+      token,
+      body: { moduloId, modo: 'practica', preguntas: [preguntaEstudio], respuestas: [null], segundos: 5 },
+    });
+    assert.equal(intentoPractica.status, 201, `Un intento de práctica normal debe guardarse: ${JSON.stringify(intentoPractica.data)}`);
+    console.log('✔ [7] /progreso/intento y /partidas rechazan modo trivia y limitan el tamaño del test');
 
     // [6] DELETE /api/auth/me
     const borrarSinToken = await api('DELETE', '/api/auth/me');

@@ -97,6 +97,7 @@ Flujo de una partida de trivia (el servidor manda; el navegador solo enseña y a
 Ranking (solo cuentan las partidas de **trivia**; práctica, examen y repaso no puntúan en el ranking):
 
 - En cada módulo cuenta la **mejor partida** de cada usuario. Jugar más no suma; jugar mejor, sí.
+- Las partidas de trivia solo se crean por `/trivia/iniciar` y `/puntuaciones`: las rutas de estudio (`POST /progreso/intento`, hasta 200 preguntas, y `POST /partidas`) solo admiten `practica`, `simulacro` y `repaso` (`400` con `trivia`).
 - `tipo=global`: suma de la mejor partida de cada módulo.
 - `tipo=modulo`: la mejor partida en `moduloId` (obligatorio en este tipo).
 - `tipo=semanal`: como el global, pero solo con partidas desde el lunes a las 00:00 de la semana actual.

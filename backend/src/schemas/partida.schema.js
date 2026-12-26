@@ -5,10 +5,38 @@ export const crearPartidaSchema = z
   .object({
     modulo_id: z.string().min(1).optional().nullable(),
     certificacion_id: z.string().min(1).optional().nullable(),
-    modo: z.enum(['practica', 'simulacro', 'repaso', 'trivia']),
+    // La trivia solo se juega por /trivia/iniciar y /puntuaciones (el servidor corrige y mide el tiempo).
+    modo: z.enum(['practica', 'simulacro', 'repaso']),
   })
   .refine((data) => Boolean(data.modulo_id || data.certificacion_id), {
     message: 'Debes especificar un modulo_id o un certificacion_id para iniciar la partida',
+  });
+
+// Schema para POST /progreso/intento (test de estudio completo; la trivia va por /puntuaciones)
+// Hasta 200 preguntas: el repaso puede incluir todos los fallos de un módulo (el mayor tiene ~100).
+const MAX_PREGUNTAS_INTENTO = 200;
+export const guardarIntentoSchema = z
+  .object({
+    moduloId: z.string().trim().min(1, 'moduloId es obligatorio'),
+    modo: z.enum(['practica', 'simulacro', 'repaso']),
+    preguntas: z
+      .array(
+        z
+          .object({
+            id: z.string().min(1),
+            opciones: z.array(z.string()).max(10),
+            correcta: z.number().int().min(0).nullable().optional(),
+          })
+          .passthrough()
+      )
+      .min(1)
+      .max(MAX_PREGUNTAS_INTENTO),
+    respuestas: z.array(z.number().int().min(0).nullable()).max(MAX_PREGUNTAS_INTENTO),
+    segundos: z.coerce.number().min(0).max(86400).transform(Math.round).optional(),
+  })
+  .refine((data) => data.respuestas.length === data.preguntas.length, {
+    message: 'Debe haber una respuesta (o null) por cada pregunta',
+    path: ['respuestas'],
   });
 
 // Schema para POST /respuestas (tabla: respuestas)

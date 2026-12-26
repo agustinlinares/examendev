@@ -864,8 +864,9 @@ export async function comprobarRespuestaTrivia(req, res) {
 
     // Tiempo medido por el servidor: desde que se mostró esta pregunta; si el navegador no avisó,
     // desde la respuesta anterior o desde el inicio de la partida.
+    // timestamptz: respondida_en va en UTC (con «Z») y con ::timestamp PostgreSQL descartaría la zona.
     const resTiempo = await client.query(
-      `SELECT EXTRACT(EPOCH FROM (NOW() - $1::timestamp))::float AS segundos`,
+      `SELECT EXTRACT(EPOCH FROM (NOW() - $1::timestamptz))::float AS segundos`,
       [
         sesion.indice_mostrado === indice && sesion.pregunta_mostrada_en
           ? sesion.pregunta_mostrada_en
